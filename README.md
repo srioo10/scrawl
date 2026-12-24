@@ -10,7 +10,7 @@ $ ./scrawl.py serve
 
 ## What you get
 
-- **One note per notebook.** Commands become code blocks, tables stay tables, red boxes become callouts, your handwritten page sits folded under each part.
+- **One note per notebook.** Commands become code blocks, tables stay tables, red boxes become callouts. Your handwritten page sits folded under each part.
 - **Clean flowcharts from rough ones.** Boxes and arrows become a flowchart, dead ends you crossed out stay in as "no: ...". Anything with a question mark becomes a to-do.
 - **Links to what you already know.** Under every page come the sections of your other notes that go deeper, like the writeup where you used the same trick.
 - **A list of what's worth checking.** Things on your pages that look wrong, like `r-w = 6`. A second model checks the first one's claims, but it can still be wrong.
