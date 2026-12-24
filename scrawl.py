@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Turns handwritten pages into Obsidian notes, then asks you about them.
   scrawl.py read FILE.pdf [first-last]    write the pages out in Obsidian
-  scrawl.py serve [port]                  today's five questions, to answer with a pencil on the iPad"""
-import base64, datetime, hashlib, hmac, http.server, json, os, random, re, secrets, socket, subprocess, sys, threading
+  scrawl.py serve [port]                  today's five questions, to answer with a pencil on the iPad.
+                                          Also reads every PDF or picture that lands in the inbox folder"""
+import base64, collections, datetime, hashlib, hmac, http.server, json, math, os, random, re, secrets, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 VAULT = Path(os.environ.get("SCRAWL_VAULT", Path.home() / "Desktop/Projects/root/obs/scrawl"))
 CACHE = Path.home() / ".cache/scrawl/pages"
+INBOX = Path(os.environ.get("SCRAWL_INBOX", Path.home() / "Desktop/ipadss/scrawl"))      # only what's put in here is read by itself
 QUIZ = Path(os.environ.get("SCRAWL_QUIZ", Path.home() / ".local/share/scrawl/quiz.json"))      # every question, and when it's due again
 READ = """This is one page of someone's handwritten study notes. Write it out as Markdown so they can search it.
 - Keep their words, their order and their examples. Fix only obvious slips of the pen in spelling. Never add facts, and never correct a fact in the text.
@@ -62,21 +64,88 @@ def read_page(png):
     f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(got)); return got
 
 
+# ---------- links to your other notes ----------
+
+def words(t): return set(re.findall(r"[a-z][a-z0-9_+-]{2,}|/[a-z][\w/.-]{3,}", re.sub(r"!\[\[.*?\]\]|https?://\S+", " ", t.lower())))
+
+
+def sections(skip):
+    """(file, heading, words, start of the text) of everything written in the vault, except empty templates and hidden folders."""
+    root = VAULT.parent
+    for f in sorted(root.rglob("*.md")):
+        rel = f.relative_to(root)
+        if any(p.startswith(".") or p in ("themes", "Templates", "archetypes") for p in rel.parts) or skip in f.parents or f.name == "CLAUDE.md": continue
+        text = re.sub(r"\A---\n.*?\n---\n|<!--.*?-->", "", f.read_text(errors="ignore"), flags=re.S); fence, head, body = False, "", []
+        for line in [*text.splitlines(), "# "]:
+            if line.lstrip("> ").startswith("```"): fence = not fence
+            if not fence and (m := re.match(r"#{1,4} (.*)", line)):
+                plain = [l for l in body if not re.search(r"\*e\.g\.|^\s*[-*>|\s]*$|# command ", l)]
+                if len(" ".join(plain).split()) > 25: yield rel.with_suffix("").as_posix(), head, words(head + " " + " ".join(plain)), " ".join(" ".join(plain).split()[:60])
+                head, body = re.sub(r"[#|^\[\]]", "", m[1]).strip(), []
+            else: body.append(line)
+
+
+LINK = """Each line pairs a page of someone's handwritten notes with a section of another note they wrote. Keep a pair only if both are about the same specific thing and the other note shows it in use or goes deeper, so that following the link teaches them something. Sharing a common word isn't enough. Most pairs should go. When in doubt, drop it.
+"why" says what they'd find there, in at most 10 words.
+"""
+LINKS = {"type": "object", "required": ["keep"], "properties": {"keep": {"type": "array", "items": {"type": "object", "required": ["pair", "why"], "properties": {"pair": {"type": "integer"}, "why": {"type": "string"}}}}}}
+
+
+def candidates(texts, skip, n=5):
+    """(page index, file, heading, start) of the sections that share the rarest words with a page. Counted on this laptop."""
+    all_ = list(sections(skip)); mine = [words(t) for t in texts]; common = collections.Counter(w for ws in [*(x[2] for x in all_), *mine] for w in ws); size = len(all_) + len(mine); out = []
+    for i, t in enumerate(mine):
+        found = []
+        for f, head, ws, start in all_:
+            both = {w for w in t & ws if common[w] <= max(3, size / 8)}
+            if len(both) >= 2: found.append((sum(math.log(size / common[w]) for w in both) / math.sqrt(20 + len(ws)), i, f, head, start))
+        out += [x[1:] for x in sorted(found, reverse=True)[:n]]
+    return out
+
+
+def related(texts, skip):
+    """For every page, the sections of your other notes worth going back to, as (file, heading, why)."""
+    out = [[] for _ in texts]; pairs = candidates(texts, skip)
+    if not pairs: return out
+    line = lambda k, x: json.dumps({"pair": k, "page": " ".join(texts[x[0]].split())[:500], "other": f"{x[1]} / {x[2]}: {x[3]}"}, ensure_ascii=False)
+    try: kept = [y for part in range(0, len(pairs), 60) for y in ask(LINK + "\n".join(line(k, pairs[k]) for k in range(part, min(part + 60, len(pairs)))), LINKS, model="sonnet")["keep"]]
+    except Exception as e: print(f"no links this time: {str(e)[:100]}"); return out
+    for y in kept:
+        if 0 <= y["pair"] < len(pairs): i, f, head, _ = pairs[y["pair"]]; out[i].append((f, head, y["why"].rstrip(".")))
+    return out
+
+
+def put(path, text):
+    """Writes a note, but never over one you changed yourself: then the new text goes next to it."""
+    d = load(); wrote = d.setdefault("wrote", {}); sha = lambda b: hashlib.sha256(b).hexdigest()
+    if path.is_file() and wrote.get(str(path)) != sha(path.read_bytes()) and path.read_bytes() != text.encode():
+        path = path.with_name(path.stem + " (read again).md"); print(f"you changed that note, so this went to {path.name}")
+    path.write_text(text); wrote[str(path)] = sha(text.encode()); save(d)
+
+
+def picture(f): return subprocess.run(["magick", str(f), "-auto-orient", "-resize", "1400x1400>", "png:-"], capture_output=True, check=True).stdout
+
+
 def read(pdf, span=None):
-    pdf = Path(pdf); count = int(re.search(r"Pages:\s+(\d+)", subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True, check=True).stdout)[1])
-    first, last = map(int, span.split("-")) if span else (1, count); shots = pages(pdf, first, min(last, count))
+    pdf = Path(pdf)
+    if pdf.suffix.lower() != ".pdf": return write(pdf, [(1, picture(pdf))])
+    count = int(re.search(r"Pages:\s+(\d+)", subprocess.run(["pdfinfo", str(pdf)], capture_output=True, text=True, check=True).stdout)[1])
+    first, last = map(int, span.split("-")) if span else (1, count); write(pdf, pages(pdf, first, min(last, count)))
+
+
+def write(pdf, shots):
     def one(x):
         try: got = read_page(x[1]); print(f"page {x[0]} read", flush=True); return x[0], got
         except Exception as e: print(f"page {x[0]} failed: {str(e)[:150]}", flush=True); return x[0], None
     with ThreadPoolExecutor(6) as p: got = list(p.map(one, shots))
-    out = VAULT / pdf.stem; (out / "pages").mkdir(parents=True, exist_ok=True); body, wrong = [], []
-    for (n, png), (_, g) in zip(shots, got):
+    out = VAULT / pdf.stem; (out / "pages").mkdir(parents=True, exist_ok=True); body, wrong = [], []; near = related([g["markdown"] if g else "" for _, g in got], out)
+    for (n, png), (_, g), links in zip(shots, got, near):
         (out / "pages" / f"{pdf.stem} {n:02}.png").write_bytes(png)
-        body.append((g["markdown"].strip() if g else "*This page couldn't be read.*") + f"\n\n> [!quote]- Page {n}, handwritten\n> ![[{pdf.stem} {n:02}.png]]\n")
+        body.append((g["markdown"].strip() if g else "*This page couldn't be read.*") + f"\n\n> [!quote]- Page {n}, handwritten\n> ![[{pdf.stem} {n:02}.png]]\n" + ("\n**From your other notes**\n" + "".join(f"- [[{f}{'#' + h if h else ''}|{Path(f).parent.name if Path(f).name == 'WRITEUP' else Path(f).name}{': ' + h if h else ''}]] - {why}\n" for f, h, why in links) if links else ""))
         for w in g["wrong"] if g else []: wrong.append(f"- [ ] page {n}: you wrote {w['wrote']} → {w['right']}")
     head = f"---\nfrom: {pdf.name}\ntags: [scrawl]\n---\n\n"
-    (out / f"{pdf.stem}.md").write_text(head + "\n".join(body))
-    if wrong: (out / f"{pdf.stem} - worth checking.md").write_text(head + f"Things in [[{pdf.stem}]] that look wrong. A model found these, so check before you trust it.\n\n" + "\n".join(wrong) + "\n")
+    put(out / f"{pdf.stem}.md", head + "\n".join(body))
+    if wrong: put(out / f"{pdf.stem} - worth checking.md", head + f"Things in [[{pdf.stem}]] that look wrong. A model found these, so check before you trust it.\n\n" + "\n".join(wrong) + "\n")
     print(f"{sum(g is not None for _, g in got)} of {len(got)} pages, {len(wrong)} things worth checking: {out}")
     add_questions(pdf.stem, got)
 
@@ -177,8 +246,23 @@ class Page(http.server.BaseHTTPRequestHandler):
         self.say({**got, "answer": q["answer"], "due": mine["due"]})
 
 
+def watch():
+    """Reads new or changed files in the inbox, once they've stopped growing."""
+    seen = {}
+    while True:
+        for f in sorted(INBOX.glob("*")) if INBOX.is_dir() else []:
+            if f.name.startswith((".", "~")) or f.suffix.lower() not in (".pdf", ".png", ".jpg", ".jpeg"): continue
+            st = f.stat(); now = [st.st_size, int(st.st_mtime)]; done = load().get("inbox", {}).get(f.name)
+            if now == done or seen.get(f.name) != now: seen[f.name] = now; continue
+            print(f"reading {f.name}", flush=True)
+            try: read(f)
+            except Exception as e: print(f"couldn't read {f.name}: {str(e)[:200]}", flush=True)
+            with LOCK: d = load(); d.setdefault("inbox", {})[f.name] = now; save(d)      # a broken file isn't tried again until it changes
+        time.sleep(15)
+
+
 def serve(port="8321"):
-    d = load(); save(d)
+    d = load(); save(d); threading.Thread(target=watch, daemon=True).start()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s: s.connect(("192.0.2.1", 9)); ip = s.getsockname()[0]      # sends nothing, only finds this laptop's address
     print(f"{len(todays(d, str(datetime.date.today())))} questions today. Open this on the iPad: http://{ip}:{port}/{d['token']}/", flush=True)
     http.server.ThreadingHTTPServer(("0.0.0.0", int(port)), Page).serve_forever()

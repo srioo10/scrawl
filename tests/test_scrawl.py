@@ -53,3 +53,17 @@ def test_answering(site, monkeypatch):
     got = json.loads(site("secret/answer/00000001", b"\x89PNG me")[1]); assert got["right"] and got["answer"] == "a"
     site("secret/answer/00000001", b"\x89PNG me"); assert scrawl.load()["questions"][0]["seen"] == 1      # a second tap doesn't count twice
     assert json.loads(site("secret/today")[1])[0]["done"]
+
+
+def test_links(site, tmp_path, monkeypatch):
+    monkeypatch.setattr(scrawl, "VAULT", tmp_path / "v/scrawl"); (tmp_path / "v/ctf").mkdir(parents=True); filler = "the page and some more words that everyone writes in every single note they ever make about anything at all, again and again and again "
+    (tmp_path / "v/ctf/lights.md").write_text(f"# Lights\n{filler} gaussian elimination over gf2 with xor\n## Other\n{filler}\n"); (tmp_path / "v/ctf/empty.md").write_text("# T\n<!-- gaussian elimination xor -->\n")
+    assert [(i, f, h) for i, f, h, _ in scrawl.candidates(["gaussian elimination uses xor", "nothing shared here"], tmp_path / "v/scrawl/Linux")] == [(0, "ctf/lights", "Lights")]
+    monkeypatch.setattr(scrawl, "ask", lambda *a, **k: {"keep": [{"pair": 0, "why": "used to solve it"}, {"pair": 9, "why": "made up"}]})
+    assert scrawl.related(["gaussian elimination uses xor", "x"], tmp_path / "v/scrawl/Linux") == [[("ctf/lights", "Lights", "used to solve it")], []]
+
+
+def test_your_own_edits_are_never_overwritten(site, tmp_path):
+    f = tmp_path / "a.md"; scrawl.put(f, "one"); scrawl.put(f, "two"); assert f.read_text() == "two"
+    f.write_text("two, and my own line"); scrawl.put(f, "three")
+    assert f.read_text() == "two, and my own line" and (tmp_path / "a (read again).md").read_text() == "three"
