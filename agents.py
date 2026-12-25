@@ -51,14 +51,31 @@ def agy(d, model, prompt, pic=None):
     return ["agy", *(["--model", model] if model else []), "--no-server", "--sandbox", "--disable-slash-commands", "--output-format", "stream-json", "-p=" + (f"The picture is {pic}. Look at it first.\n\n" if pic else "") + prompt]
 
 
+def forget(name, said):
+    """agy and opencode save every message, pictures too. Nobody needs those again, so they're deleted right after the answer."""
+    m = re.search(r'"conversation_id":\s*"([\w-]+)"' if name == "agy" else r'"sessionID":\s*"(ses_\w+)"', said) if name in ("agy", "opencode") else None
+    cmd = m and (["agy", "conversations", "clean", "--yes", m[1]] if name == "agy" else ["opencode", "session", "delete", m[1]])
+    def gone():
+        subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        if name == "agy": shutil.rmtree(Path.home() / ".gemini/antigravity-cli/brain" / m[1], ignore_errors=True)      # agy forgets this one, and the pictures are in it
+    if cmd: threading.Thread(target=gone).start()
+
+
+def parts(said):
+    """opencode's answer out of its events, which are the only place where it says how the session is called."""
+    return "".join(e["part"]["text"] for l in said.splitlines() if l.startswith("{") and (e := json.loads(l)).get("type") == "text")
+
+
 def call(cmd, folder, limit, text=None):
     """What a program prints. When the time is up, or another agent was faster, everything it started goes too, or a stuck helper would keep us waiting."""
     stop = getattr(here, "stop", None)
     with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err, tempfile.TemporaryFile("w+") as given:
         given.write(text or ""); given.seek(0); p = subprocess.Popen(cmd, stdin=given, stdout=out, stderr=err, cwd=folder, start_new_session=True); end = time.monotonic() + limit
-        while p.poll() is None:
-            if time.monotonic() > end or stop and stop.is_set(): os.killpg(p.pid, signal.SIGKILL); p.wait(); raise subprocess.TimeoutExpired(cmd[0], limit)
-            time.sleep(.03)
+        try:
+            while p.poll() is None:
+                if time.monotonic() > end or stop and stop.is_set(): os.killpg(p.pid, signal.SIGKILL); p.wait(); raise subprocess.TimeoutExpired(cmd[0], limit)
+                time.sleep(.03)
+        finally: out.seek(0); forget(cmd[0], out.read(9000))
         out.seek(0); err.seek(0); said = out.read()
         if p.returncode and (m := re.search(LIMIT, said[-3000:] + "\n" + err.read()[-3000:], re.I)): raise Tired(m.group().strip()[:150])
         return said
@@ -81,7 +98,7 @@ def run(agent, prompt, image=None, limit=150):
             r = next((r["result"] for r in map(json.loads, (l for l in call(agy(d, model, prompt, pic if image else None), d, limit).splitlines() if l.startswith("{"))) if r.get("event") == "result"), {}); why = str(r.get("error") or r.get("status") or "no answer")[:200]
             if r.get("status") != "SUCCESS": raise (Tired if re.search(LIMIT, why, re.I) else OSError)(why)
             return r.get("response") or ""
-        if name == "opencode" and "{prompt}" not in agent: (Path(d) / ".opencode/agents").mkdir(parents=True); (Path(d) / ".opencode/agents/alone.md").write_text(ALONE); cmd = ["opencode", "run", "-m", model, "--agent", "alone", prompt, *(["-f", str(pic)] if image else [])]
+        if name == "opencode" and "{prompt}" not in agent: (Path(d) / ".opencode/agents").mkdir(parents=True); (Path(d) / ".opencode/agents/alone.md").write_text(ALONE); cmd = ["opencode", "run", "-m", model, "--agent", "alone", "--format", "json", prompt, *(["-f", str(pic)] if image else [])]; return parts(call(cmd, d, limit))
         elif "{prompt}" not in agent or image and "{image}" not in agent: return ""
         else: cmd = [w.replace("{prompt}", prompt).replace("{image}", str(pic) if image else "") for w in shlex.split(agent)]
         return call(cmd, d, limit)

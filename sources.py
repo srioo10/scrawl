@@ -34,50 +34,156 @@ def library():
 
 
 PAGES = None
-def tldr(name):
+def tldr(name, *systems):
     """The tldr page of a command, written and reviewed by people."""
     global PAGES
     if PAGES is None: PAGES = library()
-    return PAGES.get(("common", name)) or PAGES.get(("linux", name))
+    return next((PAGES[s, name] for s in systems or ("common", "linux") if (s, name) in PAGES), None)
 
 
-def man(name): p = subprocess.run(["man", "-P", "cat", name], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, env={"PATH": "/usr/bin:/bin", "MANWIDTH": "200", "LC_ALL": "C.UTF-8"}); return re.sub(r".\x08", "", p.stdout) if p.returncode == 0 else ""
+def man(name): p = subprocess.run(["man", "-P", "cat", name], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, env={"PATH": "/usr/bin:/bin", "MANWIDTH": "200", "LC_ALL": "C.UTF-8"}); return re.sub(r"\u2010\n\s*", "", re.sub(r".\x08", "", p.stdout)) if p.returncode == 0 else ""
 
 
 def about(name):
     """(official page, one line about it) of a tool that tldr knows."""
     t = tldr(name.lower().replace(" ", "-"))
-    if not t: return None
-    link = re.search(r"More information: <([^>]+)>", t); return (link[1] if link else f"https://tldr.sh", re.search(r"^> (.+)$", t, re.M)[1])
+    if not t: got = cmdlet(name) if re.fullmatch(r"[A-Za-z]+-\w+", name) else program(name.lower().removesuffix(".exe")) if re.fullmatch(r"[\w.]+", name) else None; return (got[0], "") if got else None
+    link = re.search(r"More information: <([^>]+)>", t); return (link[1] if link else f"https://manned.org/{name}", re.search(r"^> (.+)$", t, re.M)[1])
+
+
+# ---------- Windows ----------
+
+LEARN, RAW, API = "https://learn.microsoft.com/en-us/", "https://raw.githubusercontent.com/MicrosoftDocs/", "https://api.github.com/repos/MicrosoftDocs/"      # Microsoft keeps its docs on GitHub, so one list says what exists
+PS, CMD = ("PowerShell-Docs", "reference/5.1"), ("windowsserverdocs", "WindowsServerDocs/administration/windows-commands")
+MORE = ["smbshare", "nettcpip", "dnsclient", "scheduledtasks", "defender", "netsecurity", "netadapter", "activedirectory"]
+ALIAS = set("% ? select where foreach sort group measure gci gc gi gp gm gcm gsv gps gwmi iwr irm iex ls cat cp mv rm ps kill dir cd pwd echo ft fl fw out-host tee sleep more help man".split())
+SHARED = set("erroraction errorvariable outvariable verbose debug whatif confirm eq ne gt lt ge le like notlike match notmatch contains notcontains in notin and or not is isnot as f replace split join band bor".split())
+
+
+def listed(where):
+    """{name: path} of every page in one of these docs."""
+    raw = get(f"{API}{where[0]}/git/trees/main:{where[1]}?recursive=1", 30)
+    return {Path(x["path"]).stem.lower(): x["path"] for x in json.loads(raw)["tree"] if x["path"].endswith(".md")} if raw else {}
+
+
+def cmdlet(name):
+    """(address, text) of a cmdlet's page in Microsoft's docs."""
+    p = listed(PS).get(name.lower())
+    if p and (text := get(f"{RAW}{PS[0]}/main/{PS[1]}/{p}", 90)): return f"{LEARN}powershell/module/{p[:-3].lower()}?view=powershell-5.1", text
+    return next(((u, t) for m in MORE if (t := get(u := f"{LEARN}powershell/module/{m}/{name.lower()}", 90))), None) if not p and re.match(r"(get|set|new|remove|test|enable|disable|start|stop|add|resolve|register|unregister|search|find)-", name, re.I) else None
+
+
+def program(name, sub=""):
+    """The same for a program of the command prompt, from Microsoft's docs and tldr."""
+    all_ = listed(CMD); found = [(f"{LEARN}windows-server/administration/windows-commands/{n}", t) for n in (name, f"{name}-{sub}") if n in all_ and (t := get(f"{RAW}{CMD[0]}/main/{CMD[1]}/{all_[n]}", 90))]
+    text = "\n".join([x[1] for x in found] + [t for n in (name, f"{name}-{sub}") if (t := tldr(n, "windows"))]); return (found[-1][0] if found else f"https://tldr.sh/?page={name}", text) if text else None
+
+
+def check_windows(line):
+    """check(), for a line that runs on Windows."""
+    if not line.strip(): return "it's empty"
+    if line.count('"') % 2: return "the quotes don't match"
+    bare = re.sub(r"\"[^\"]*\"|'[^']*'", " x ", line); cmds = set(re.findall(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+", re.sub(r"\s-\w+", " ", bare))); text = ""
+    for c in cmds:
+        got = cmdlet(c)
+        if not got: return f"Microsoft's docs don't know {c}"
+        text += got[1].lower()
+    for part in re.split(r"\|\|?|&&|;", bare):
+        w = part.split()
+        if not w or w[0][0] in "$({@.[" or w[0].lower() in ALIAS or w[0] in cmds: continue
+        name = re.split(r"[\\/]", w[0])[-1].lower().removesuffix(".exe").removesuffix(".msc"); got = program(name, w[1].lower() if len(w) > 1 and w[1].isalpha() else "")
+        if not got: return f"Microsoft's docs don't know {name}"
+        for o in w[1:]:
+            if (m := re.match(r"(/[A-Za-z]+)(?=$|:)", o)) and m[1].lower() not in got[1].lower(): return f"{name} has no {m[1]}"
+    if cmds:
+        for o in re.findall(r"\s-([A-Za-z]\w*)", bare):
+            if o.lower() not in SHARED and not re.search(rf"-{o.lower()}", text): return f"{', '.join(sorted(cmds))} has no -{o}"
+    return None
+
+
+WIKIS = (("https://wiki.archlinux.org/title/", "https://wiki.archlinux.org/api.php"), ("https://en.wikipedia.org/wiki/", "https://en.wikipedia.org/w/api.php"))
+def titles(api, words, most=4):
+    """What a wiki's own search finds, best first."""
+    url = f"{api}?" + urllib.parse.urlencode({"action": "query", "list": "search", "format": "json", "srlimit": 4, "srsearch": words}); raw = get(url, 30)
+    try: return [x["title"] for x in json.loads(raw or "{}")["query"]["search"] if x["title"].isascii() and not re.search(r"\((disambiguation|[A-Z][a-zê]+)\)$" if "archlinux" in api else r"\(disambiguation\)", x["title"])][:most]
+    except (ValueError, KeyError, TypeError): (CACHE / re.sub(r"\W+", "_", url)[-150:]).unlink(missing_ok=True); return []      # an error isn't worth keeping
+def address(base, title): return base + urllib.parse.quote(title.replace(" ", "_"), safe="/:()")
+
+
+def about_fact(fact, search):
+    """The pages where a fact could be written: what both wikis find for the topic, and for the fact's own words."""
+    own = " ".join(sorted({w for w in re.findall(r"[A-Za-z][\w-]{3,}", fact) if w.lower() not in PLAIN | COMMON}, key=lambda w: (w.islower(), -len(w)))[:4])
+    return list(dict.fromkeys(address(b, t) for q in (search, own) if q for b, a in WIKIS for t in titles(a, q, 2)))
+COMMON = set("with from that this when only into than their they them there which while where have does each other same without can't cannot before after instead because even every never always still they're would".split())
 
 
 def page(name, search):
     """The page about a topic in the Arch Wiki or Wikipedia, so that a topic to explore is a real one. None if neither has it."""
     stem = lambda t: {w[:5] for w in re.findall(r"[a-z0-9]{3,}", t.lower())} - {"linux", "file", "files", "syste"}
-    for base, api in (("https://wiki.archlinux.org/title/", "https://wiki.archlinux.org/api.php"), ("https://en.wikipedia.org/wiki/", "https://en.wikipedia.org/w/api.php")):
+    for base, api in WIKIS:
         for q in dict.fromkeys((search, name)):
-            url = f"{api}?" + urllib.parse.urlencode({"action": "query", "list": "search", "format": "json", "srlimit": 4, "srsearch": q}); raw = get(url, 30)
-            try: titles = [x["title"] for x in json.loads(raw or "{}")["query"]["search"]]
-            except (ValueError, KeyError, TypeError): (CACHE / re.sub(r"\W+", "_", url)[-150:]).unlink(missing_ok=True); continue
-            for t in titles:
-                if t.isascii() and "(disambiguation)" not in t and stem(t) and (stem(t) <= stem(name + " " + search) or stem(name) and stem(name) <= stem(t)): return base + urllib.parse.quote(t.replace(" ", "_"), safe="/:()")
+            for t in titles(api, q):
+                if stem(t) and (stem(t) <= stem(name + " " + search) or stem(name) and stem(name) <= stem(t)): return address(base, t)
     return None
+
+
+def text(url):
+    """What an Arch Wiki or Wikipedia page says, as plain text."""
+    title = urllib.parse.unquote(url.split("/title/")[-1].split("/wiki/")[-1])
+    if "archlinux" in url:
+        for _ in range(3):
+            t = get("https://wiki.archlinux.org/index.php?" + urllib.parse.urlencode({"title": title, "action": "raw"}), 30) or ""; m = re.match(r"#redirect\s*:?\s*\[\[([^\]#|]+)", t, re.I)
+            if not m: return t
+            title = m[1].strip()
+        return ""
+    raw = get("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({"action": "query", "prop": "extracts", "explaintext": 1, "redirects": 1, "format": "json", "titles": title}), 30)
+    try: return next(iter(json.loads(raw or "{}")["query"]["pages"].values())).get("extract", "")
+    except (ValueError, KeyError, StopIteration): return ""
+
+
+def first(line, windows=False):
+    """The program a line is about."""
+    if windows: m = re.search(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+", re.sub(r"\s-\w+", " ", line)); return m[0] if m else re.split(r"[\\/]", (line.split() or [""])[0])[-1].lower().removesuffix(".exe")
+    try: words = next((p for p in _split(line) if p), [])
+    except ValueError: return ""
+    while len(words) > 1 and (words[0] in ("sudo", "time", "nohup", "env") or re.fullmatch(r"\w+=.*", words[0])): words = words[1:]
+    return words[0].rsplit("/", 1)[-1] if words else ""
+
+
+def manual(name, windows=False):
+    """(address, text) of the manual a command was checked with."""
+    if windows: return cmdlet(name) if "-" in name else program(name)
+    t = tldr(name) or ""; link = re.search(r"More information: <([^>]+)>", t); body = "\n\n".join(filter(None, [t, man("bash") if name in BUILTIN and not man(name) else man(name)]))
+    return (link[1] if link else "https://www.gnu.org/software/bash/manual/bash.html" if name in BUILTIN else f"https://manned.org/{name}", body) if body else None
+
+
+flat = lambda t: " ".join(re.sub(r"[\[\]{}'`*|=\"\u2018\u2019\u201c\u201d]+", " ", t.lower()).split())
+def passages(fact, docs, most=4):
+    """The parts of these pages that share the most and rarest words with a fact: [(address, part)]."""
+    stems = lambda t: {w[:6] for w in re.findall(r"[a-z0-9_/.-]{3,}", t.lower())}; mine = stems(fact) - {w[:6] for w in COMMON | {"the", "and", "for", "are", "not"}}
+    parts = [(u, t[i:i + 1500]) for u, t in docs for i in range(0, min(len(t), 400000), 900)]
+    if not parts: return []
+    have = [mine & stems(p) for _, p in parts]; rare = {w: 1 / (1 + sum(w in h for h in have)) ** .5 for w in mine}
+    return [parts[i] for i in sorted(range(len(parts)), key=lambda i: -sum(rare[w] for w in have[i]))[:most] if have[i]]
 
 
 def pages(text, most=12):
     """What the reviewed tldr pages say about the commands in these notes, the most used first. The agent leans on this and not on its memory."""
     found = {}
     for w in re.findall(r"(?<![\w/.-])[a-z][a-z0-9_+-]{1,20}(?![\w/])", text): found[w] = found.get(w, 0) + 1
-    known = sorted((w for w in found if w not in PLAIN and tldr(w)), key=lambda w: -found[w])[:most]
-    return "\n\n".join(re.sub(r"\n{2,}", "\n", tldr(w))[:700] for w in known)
+    look = lambda w: tldr(w) or tldr(w, "windows"); found.update((w.lower(), 1) for w in re.findall(r"(?<![\w-])[A-Z][a-z]+-[A-Z]\w+", text))
+    known = sorted((w for w in found if w not in PLAIN and look(w)), key=lambda w: -found[w])[:most]
+    return "\n\n".join(re.sub(r"\n{2,}", "\n", look(w))[:700] for w in known)
 PLAIN = set("as at if in is it on or to by do for from that the then this with time test make more look open run set write yes no wait command print link note path process service image input just list mark new only pass pick put screen see show size start step stop tag than true false uses view word".split())      # words that are also programs
 
 
-def check(line):
+def check(line, windows=False):
     """None if every program in this line exists and every option is in its manual, else what's off. Nothing is run."""
+    if windows: return check_windows(line)
     try: words = list(_split(line))
     except ValueError: return "the quotes don't match"
     if not any(words): return "it's empty"
+    if subprocess.run(["bash", "-n"], input=line, capture_output=True, text=True).returncode: return "bash can't read that line"
     for part in words:
         while part and (part[0] in ("sudo", "time", "nohup", "env") and len(part) > 1 and not part[1].startswith("-") or re.fullmatch(r"\w+=.*", part[0])): part = part[1:]
         if not part: continue
