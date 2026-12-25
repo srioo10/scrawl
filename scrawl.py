@@ -270,6 +270,15 @@ def index(topics, made):
     return ["## Index", *(x for t, (g, p) in zip(topics, made) for x in (f"- **[[{at(p)}|{p.stem}]]** {tags(g, p.parent.name)}".rstrip(), *(f"\t- [[{at(p)}#{goal(c)}|{goal(c)}]]" for c in g["commands"][:8])))]
 
 
+def loose(d):
+    """Takes links out of "See also" that lead to a sheet that isn't there anymore, in notes you never touched."""
+    for f, was in d["wrote"].items():
+        if not Path(f).is_file() or hashlib.sha256(old := Path(f).read_bytes()).hexdigest() != was: continue
+        def row(m): keep = [x for x in re.findall(r"\[\[[^\]]+\]\]", m[1]) if (Path(d["vault"]).expanduser() / (re.split(r"[#|]", x[2:-2])[0] + ".md")).is_file()]; return f"**See also:** {', '.join(keep)}\n\n" if keep else ""
+        text = re.sub(r"^\*\*See also:\*\* (.*)\n\n?", row, old.decode(), flags=re.M).encode()
+        if text.strip() != old.strip(): Path(f).write_bytes(text); d["wrote"][f] = hashlib.sha256(text).hexdigest()
+
+
 def goal(c): return clean(line(c["does"]).replace("`", "")).rstrip(".") or "Run it"
 def tags(g, but=""): return " ".join(dict.fromkeys("#" + t for x in g.get("tags", [])[:4] if (t := re.sub(r"[^a-z0-9-]+", "-", x.lower()).strip("-")) and not t.isdigit() and t != but.lower()))      # not the notebook's own name, that would be on every sheet
 
@@ -333,7 +342,7 @@ def finish(name, units, gone=()):
             d["questions"] += [{"id": secrets.token_hex(4), "note": name, "page": q["heading"], "file": str(p), "question": q["question"], "answer": q["answer"], "own": heads[q["heading"]], "added": today(), "due": morgen, "step": 0, "seen": 0} for q in qs if q["heading"] in heads]
         for f in stay - ours:      # topics of an earlier time that aren't one anymore, but only if you never touched them
             if f in d["wrote"] and Path(f).is_file() and hashlib.sha256(Path(f).read_bytes()).hexdigest() == d["wrote"][f]: Path(f).unlink(); d["wrote"].pop(f)
-        save(d)
+        loose(d); save(d)
     print(f"  {path}\n  {len(made)} note{'s' if len(made) > 1 else ''}, {sum(len(g['commands']) for g, _ in made)} commands, {sum(len(g['dropped']) for g, _ in made)} things left out. Questions tomorrow.", flush=True)
     for f in kept(name).glob("*.png"): f.unlink()      # the handwriting was only here to be read
     half_file(name).unlink(missing_ok=True); going(name, step="done"); return path

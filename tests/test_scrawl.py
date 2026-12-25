@@ -262,6 +262,14 @@ def test_claude_goes_first_and_gemini_gets_no_tools(monkeypatch, tmp_path):
     assert "deny" in ask({"toolCall": {"name": "run_command", "args": {"CommandLine": "id"}}}, str(tmp_path / "p.png"))
 
 
+def test_see_also_loses_the_sheets_that_are_gone(home):
+    v = home / "vault/scrawl"; (v / "There.md").write_text("x"); links = "a\n\n**See also:** [[scrawl/Gone#RDP|RDP]], [[scrawl/There]]\n\nb\n"
+    scrawl.put(v / "A.md", links); scrawl.put(v / "B.md", "a\n\n**See also:** [[scrawl/Gone]]\n\nb\n"); scrawl.put(v / "C.md", links); (v / "C.md").write_text(links + "mine")
+    d = scrawl.load(); scrawl.loose(d); scrawl.save(d)
+    assert (v / "A.md").read_text() == "a\n\n**See also:** [[scrawl/There]]\n\nb\n" and (v / "B.md").read_text() == "a\n\nb\n" and "Gone" in (v / "C.md").read_text()      # C is yours now
+    assert scrawl.put(v / "A.md", "new").name == "A.md"
+
+
 def test_a_topic_to_explore_is_a_real_page(monkeypatch):
     said = {"archlinux": ["Systemd/Timers", "Systemd"], "wikipedia": ["Capability-based security", "Coffee"]}
     monkeypatch.setattr(sources, "get", lambda url, days: json.dumps({"query": {"search": [{"title": t} for t in said["archlinux" if "archlinux" in url else "wikipedia"]]}})); assert sources.page("systemd timers", "systemd timers") == "https://wiki.archlinux.org/title/Systemd/Timers" and sources.page("tea", "green tea") is None
