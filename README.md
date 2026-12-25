@@ -23,7 +23,8 @@ Five questions a day, from the day after, or right away with "Ask me about it". 
 ## How it stays accurate
 
 - **It looks things up first:** the [tldr](https://github.com/tldr-pages/tldr) pages of your commands and your own older notes go to the AI together with your pages.
-- **Commands** are only kept if the program exists and every option is in its manual or in [tldr](https://github.com/tldr-pages/tldr). Nothing is run.
+- **Commands** are only kept if the program exists and every option is in its manual, in [tldr](https://github.com/tldr-pages/tldr) or, for Windows, in Microsoft's docs. Each one links to its manual. Nothing is run.
+- **Facts it adds** need a source. The AI has to quote the sentence that proves the fact, and scrawl checks that the sentence really is on that page, word for word. No quote, no fact. In a last trial with 16 new facts, it kept the 8 true ones and none of the 8 false ones.
 - **News** comes from [CISA's list](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) and Hacker News. The AI can only pick from what's there.
 - **A second AI checks** every line the first one wrote. What it can't confirm is left out, and the note says what that was.
 
@@ -56,6 +57,7 @@ It needs Python 3.10, git, ImageMagick, `pdftoppm` and `pdftotext`.
 
 ## Good to know
 
-- Your notes go to the AI you chose, and the topic's name goes to Hacker News, the Arch Wiki and Wikipedia to find links. Notes on a GitHub page are public anyway.
+- Pictures of your handwriting are deleted from the computer as soon as the note is done. Only the text stays. scrawl also deletes its chats from Antigravity's and opencode's history on your computer.
+- Your notes go to the AI you chose, and a few search words about the topic go to Hacker News, the Arch Wiki and Wikipedia to find links and sources. Notes on a GitHub page are public anyway.
 - If you change a note yourself, it never writes over it. It only adds or removes the "Come back to this" line.
 - Anyone on your Wi-Fi with the full link can read your notes and hand in new ones, so don't share it.
