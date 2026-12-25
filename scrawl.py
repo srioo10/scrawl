@@ -233,9 +233,9 @@ def goal(c): return clean(line(c["does"]).replace("`", "")).rstrip(".") or "Run 
 def tags(g, but=""): return " ".join(dict.fromkeys("#" + t for x in g.get("tags", [])[:4] if (t := re.sub(r"[^a-z0-9-]+", "-", x.lower()).strip("-")) and not t.isdigit() and t != but.lower()))      # not the notebook's own name, that would be on every sheet
 
 
-def note(g, near=(), pics=(), gone=(), name=""):
+def note(g, near=(), gone=(), name=""):
     """A cheat sheet: tags, the idea, the commands to try one by one, each in its own box to copy, a few short reminders, and everything else folded away."""
-    body = [*([tags(g, name), ""] if tags(g, name) else []), line(g["main"]), "", *([f"> [!warning] Page {', '.join(map(str, gone))} of your notes couldn't be read. The pictures are at the end.", ""] if gone else [])]
+    body = [*([tags(g, name), ""] if tags(g, name) else []), line(g["main"]), "", *([f"> [!warning] Page {', '.join(map(str, gone))} of your notes couldn't be read.", ""] if gone else [])]
     if g["commands"]: body += part("Try one by one", [x for c in g["commands"][:8] for x in (f"### {goal(c)}", "```bash", c["command"].strip(), "```", *([f"Look for {re.sub('^look for ', '', line(c['look']), flags=re.I)}"] if line(c.get("look", "")) else []), "")][:-1])      # a box each, so Obsidian's copy button takes just that one
     for s in g["sections"][:5]: body += part(line(s["heading"]), [f"- {line(p)}" for p in s["points"][:4]])
     body += part("Good to know", [f"- {line(a)}" for a in g["added"][:3]])
@@ -244,7 +244,7 @@ def note(g, near=(), pics=(), gone=(), name=""):
     if g["tools"]: body += ["**Tools:** " + ", ".join(f"[{t['name']}]({t['link']})" for t in g["tools"][:4]), ""]
     body += see(near)
     for c in g["code"][:1]: body += fold("example", line(c["shows"]), [f"```{c['lang']}", *c["code"].strip("\n").split("\n"), "```"])
-    return "\n".join(body + fold("info", f"{len(g['dropped'])} thing{'s' if len(g['dropped']) > 1 else ''} left out because {'they' if len(g['dropped']) > 1 else 'it'} couldn't be confirmed", [f"- {line(x)}" for x in g["dropped"]]) + fold("quote", "Your pages", [f"![[{p}]]" for p in pics]))
+    return "\n".join(body + fold("info", f"{len(g['dropped'])} thing{'s' if len(g['dropped']) > 1 else ''} left out because {'they' if len(g['dropped']) > 1 else 'it'} couldn't be confirmed", [f"- {line(x)}" for x in g["dropped"]]))
 
 
 def write(name, files, anyway=False):
@@ -270,15 +270,16 @@ def finish(name, units, pics, gone=()):
     text = "\n\n".join(filter(None, units))
     if len(re.sub(r"[#*_>`-]", " ", text).split()) < 25: print("  too short to work with"); return None
     if len(text) > 200000: print("  very long, only the first 200,000 characters are used"); n = len(units); units = [u for i, u in enumerate(units) if sum(map(len, units[:i])) < 200000]; text = "\n\n".join(units)
-    going(name, step="condensing", part=0, parts=0); folder = out() / name; (folder / "pages").mkdir(parents=True, exist_ok=True); shots = [f"{name} {i:02}.png" for i in range(1, len(pics) + 1)]; stay = {str(p) for p in folder.glob("*.md")}
-    for s, p in zip(shots, pics): (folder / "pages" / s).is_file() or (folder / "pages" / s).write_bytes(p)
-    near = SIDE.submit(related, text, folder); done = []
-    if len(text) <= LONG: g = digest(text, skip=folder); path = put(folder / f"{name}.md", note(g, near.result(), shots, gone)); made = [(g, path)]
+    going(name, step="condensing", part=0, parts=0); folder = out() / name; folder.mkdir(parents=True, exist_ok=True); shots = [f"{name} {i:02}.png" for i in range(1, len(pics) + 1)]; stay = {str(p) for p in folder.glob("*.md")}
+    kept(name).mkdir(parents=True, exist_ok=True)
+    for s, p in zip(shots, pics): (kept(name) / s).is_file() or (kept(name) / s).write_bytes(p)      # the pictures stay out of the vault, only the page shows them
+    near = SIDE.submit(related, text, folder); done, where = [], {}
+    if len(text) <= LONG: g = digest(text, skip=folder); path = put(folder / f"{name}.md", note(g, near.result(), gone)); made = [(g, path)]
     else:
         main, topics = outline(units); going(name, part=0, parts=len(topics))
         def one(t):
             g = digest(f"[This sheet is only about: {t['title']}, {t['about']}. These have sheets of their own, so leave out what belongs there: {', '.join(x['title'] for x in topics if x is not t)}]\n\n" + "\n\n".join(units[p - 1] for p in sorted(t["pages"]))[:20000], skip=folder); title = t["title"] + (" basics" if t["title"].lower() == name.lower() else "")
-            path = put(folder / f"{title}.md", note(g, name=name, pics=[shots[p - 1] for p in sorted(t["pages"])] if pics else ())); done.append(1); going(name, part=len(done)); return g, path
+            path = put(folder / f"{title}.md", note(g, name=name)); where[path.stem] = shots[min(t["pages"]) - 1] if pics else ""; done.append(1); going(name, part=len(done)); return g, path
         with ThreadPoolExecutor(3) as p: made = list(p.map(one, topics))
         news = sorted({x["link"]: x for g, _ in made for x in g["news"]}.values(), key=lambda x: x["date"], reverse=True)
         path = put(folder / f"{name}.md", "\n".join([line(main), "", *([f"> [!warning] Page {', '.join(map(str, gone))} of your notes couldn't be read.", ""] if gone else []), *index(topics, made), "", *news_rows({"news": news}, 3), *see(near.result())]))
@@ -295,7 +296,7 @@ def finish(name, units, pics, gone=()):
             if f in d["wrote"] and Path(f).is_file() and hashlib.sha256(Path(f).read_bytes()).hexdigest() == d["wrote"][f]: Path(f).unlink(); d["wrote"].pop(f)
         save(d)
     print(f"  {path}\n  {len(made)} note{'s' if len(made) > 1 else ''}, {sum(len(g['commands']) for g, _ in made)} commands, {sum(len(g['dropped']) for g, _ in made)} things left out. Questions tomorrow.", flush=True)
-    for f in kept(name).glob("*.png"): (folder / "pages" / f.name).is_file() and f.unlink()      # the vault has them now
+    (kept(name) / "where.json").write_text(json.dumps(where, ensure_ascii=False))      # the first page about each topic
     going(name, step="done"); return path
 LONG = 11000      # characters, about eight handwritten pages
 
@@ -433,9 +434,9 @@ SEAT = threading.Semaphore(2)
 def shelf_note(name):
     """Everything there is about one note: the pages, what was read on them, and the short version."""
     f = out() / name; md = sorted(f.glob("*.md"), key=lambda p: p.stat().st_mtime) if f.is_dir() else []; first = next((m.read_text() for m in md if m.stem == name), ""); old = "handwritten\n> ![[" in first      # from the first version, which only copied the pages out
-    files = next((l for d in (f / "pages", f, kept(name)) if (l := sorted(d.glob("*.png")))), []); texts = texts_of(name) or ([t.strip() for t in re.split(r"> \[!quote\]- Page \d+, handwritten\n> !\[\[.*?\]\]\n?", re.sub(r"\A---\n.*?\n---\n", "", first, flags=re.S))[:-1]] if old else [])
+    files = next((l for d in (kept(name), f / "pages", f) if (l := sorted(d.glob("*.png")))), []); texts = texts_of(name) or ([t.strip() for t in re.split(r"> \[!quote\]- Page \d+, handwritten\n> !\[\[.*?\]\]\n?", re.sub(r"\A---\n.*?\n---\n", "", first, flags=re.S))[:-1]] if old else [])
     wrote = load()["wrote"]; short = next((m for m in reversed(md) if str(m) in wrote and m.stem in (name, f"{name} (read again)")), None)
-    topics = {t: p.read_text() for t in re.findall(r"^- \*\*\[\[[^\]|]*\|([^\]]+)\]\]\*\*", short.read_text() if short else "", re.M) if (p := f / f"{t}.md").is_file()}; return {"topics": topics, "name": name, "files": files, "texts": texts, "short": short, "old": old, "at": max([m.stat().st_mtime for m in md] or [time.time()])}
+    topics = {t: p.read_text() for t in re.findall(r"^- \*\*\[\[[^\]|]*\|([^\]]+)\]\]\*\*", short.read_text() if short else "", re.M) if (p := f / f"{t}.md").is_file()}; w = kept(name) / "where.json"; return {"topics": topics, "where": json.loads(w.read_text()) if w.is_file() else {}, "name": name, "files": files, "texts": texts, "short": short, "old": old, "at": max([m.stat().st_mtime for m in md] or [time.time()])}
 
 
 def shelf():
@@ -462,7 +463,7 @@ class Page(http.server.BaseHTTPRequestHandler):
         if r == "live": return self.live()
         if r == "notes": return self.say({"notes": shelf(), "due": sum(q.get("day") != today() for q in todays(load(), today()))})
         kind, _, rest = urllib.parse.unquote(r or "").partition("/")
-        if kind == "note" and self.known(rest): x = shelf_note(rest); return self.say({"name": rest, "pics": [f.name for f in x["files"]], "texts": x["texts"], "short": x["short"].read_text() if x["short"] else "", "topics": x["topics"], "questions": sum(q["note"] == rest for q in load()["questions"]), "work": work.get(rest)})
+        if kind == "note" and self.known(rest): x = shelf_note(rest); return self.say({"name": rest, "pics": [f.name for f in x["files"]], "texts": x["texts"], "short": x["short"].read_text() if x["short"] else "", "topics": x["topics"], "where": x["where"], "questions": sum(q["note"] == rest for q in load()["questions"]), "work": work.get(rest)})
         if kind == "pic" and self.known(rest.split("/")[0]) and (f := next((f for f in shelf_note(rest.split("/")[0])["files"] if f.name == rest.partition("/")[2]), None)): return self.say(f.read_bytes(), "image/png")
         if r == "today":
             only = urllib.parse.parse_qs(self.path.partition("?")[2]).get("note", [""])[0]      # "ask me now" about one note doesn't wait for tomorrow

@@ -77,7 +77,7 @@ let lead = 0; $('pages').onscroll = () => { if (one.ready || Date.now() - lead <
 // ---------- Markdown, only what scrawl writes. Everything goes in as text, never as HTML ----------
 const link = (t, to) => { const [f, h] = to.split('#'), name = f.split('/').pop(); return one?.topics?.[name] ? make('button', { className: h ? 'topic step' : 'topic', textContent: t, onclick: () => turn(name, h) }) : make('strong', { textContent: t }) }
 function turn(t, h) { topic = t; $('sheet').scrollTop = 0; paint(); if (h) [...$('sheet').querySelectorAll('h3')].find(e => e.textContent === h)?.scrollIntoView({ block: 'start' }); beside() }
-function beside() { const f = /!\[\[([^\]]+)\]\]/.exec(one.topics[topic] || '')?.[1], e = $('pages').children[one.pics.indexOf(f)]; if (e) $('pages').scrollTo({ top: e.offsetTop - $('pages').offsetTop - 6, behavior: 'smooth' }) }
+function beside() { const e = $('pages').children[one.pics.indexOf(one.where[topic])]; if (e) $('pages').scrollTo({ top: e.offsetTop - $('pages').offsetTop - 6, behavior: 'smooth' }) }
 // the index: every topic and its steps, and what you type looks in the commands and tags too
 function index() {
   const q = $('find').value.trim().toLowerCase(), all = Object.entries(one.topics).length ? Object.entries(one.topics) : [['', one.short]], rows = []

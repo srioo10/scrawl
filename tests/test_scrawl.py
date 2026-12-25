@@ -209,7 +209,7 @@ def test_hand_in_a_scan_and_read_it(desk, home):
     n = scrawl.urllib.parse.quote(name); assert go("in/" + n, pages(home), **{"X-Name": "..%2F..%2FScan.pdf"})[0] == 200 and go("read/" + n, b"{}")[0] == 200
     assert until(name, "done", "failed")["step"] == "done"; x = go("note/" + n)[1]
     assert len(x["pics"]) == 3 == len(x["texts"]) and all(t.startswith(f"page{i}") for i, t in enumerate(x["texts"], 1)) and "Files have owners." in x["short"] and x["questions"] == 1
-    assert go(f"pic/{n}/{scrawl.urllib.parse.quote(x['pics'][0])}")[1][:4] == b"\x89PNG" and not list((scrawl.HOME / "in" / name).glob("*")) and not list(scrawl.kept(name).glob("*.png"))
+    assert go(f"pic/{n}/{scrawl.urllib.parse.quote(x['pics'][0])}")[1][:4] == b"\x89PNG" and not list((scrawl.HOME / "in" / name).glob("*")) and len(list(scrawl.kept(name).glob("*.png"))) == 3 and not list(scrawl.out().rglob("*.png"))
     row = next(r for r in go("notes")[1]["notes"] if r["name"] == name); assert row["pages"] == 3 and row["short"] and row["work"] is None
     assert [q["note"] for q in go(f"today?note={n}")[1]] == [name] and go("today")[1] == []      # right now if you ask for it, otherwise from tomorrow
 
