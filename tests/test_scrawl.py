@@ -109,6 +109,33 @@ def test_from_github_to_a_note(world):
     d = scrawl.load(); assert [x["page"] for x in d["questions"]] == ["Rights"] and d["questions"][0]["due"] == str(datetime.date.today() + datetime.timedelta(days=1)) and scrawl.todays(d, scrawl.today()) == []
 
 
+@pytest.fixture
+def scan(world, monkeypatch):
+    """A repo with one scan of three pages. Pages in `bad` can't be read, `asked` is every page an agent was asked for."""
+    r = world / "repo"; subprocess.run(["magick", *[x for c in ("white", "gray", "black") for x in ("-size", "200x200", f"xc:{c}")], str(r / "Scan.pdf")], check=True); (r / "content/weekly/one.md").unlink()
+    subprocess.run(["git", "add", "-A"], cwd=r, check=True); subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "scan"], cwd=r, check=True)
+    bad, asked, order = set(), [], [subprocess.run(["pdftoppm", "-r", "110", "-f", str(n), "-l", str(n), "-png", str(r / "Scan.pdf")], capture_output=True, check=True).stdout for n in (1, 2, 3)]
+    def ask(prompt, shape, image=None, not_by=None):
+        if image:
+            n = order.index(image) + 1; asked.append(n)
+            if n in bad: raise RuntimeError("no agent gave a usable answer")
+            return {"markdown": f"page{n} says something about rights " * 9}
+        return fake(prompt, shape, image, not_by)
+    monkeypatch.setattr(scrawl, "ask", ask); monkeypatch.setattr(agents, "agents", lambda: ["x"]); monkeypatch.setattr(agents, "sees", lambda a: True); monkeypatch.setattr(agents, "tired", {}); return world / "vault/scrawl/Scan/Scan.md", bad, asked
+
+
+def test_an_upload_isnt_done_until_every_page_is_read(scan):
+    f, bad, asked = scan; bad.update({1, 2, 3}); assert scrawl.pull() == 0 and not f.exists()
+    bad.clear(); bad.add(2); assert scrawl.pull() == 0 and not f.exists(); asked.clear()
+    bad.clear(); assert scrawl.pull() == 1 and asked == [2] and "Not in here" not in f.read_text() and scrawl.pull() == 0 and not scrawl.load()["tries"]
+
+
+def test_a_page_nobody_can_read_doesnt_hold_up_the_rest_forever(scan, monkeypatch):
+    f, bad, asked = scan; bad.add(2); agents.tired["free models"] = time.monotonic() + 99
+    for _ in range(6): assert scrawl.pull() == 0      # out of quota isn't a failed try
+    agents.tired.clear(); assert [scrawl.pull() for _ in range(5)] == [0, 0, 0, 1, 0] and "Not in here: page 2 of your notes" in f.read_text()
+
+
 def test_posts_keep_their_pictures(tmp_path):
     for n, t in {"content/w/a/index.md": "x", "content/w/a/p1.png": "", "content/b.md": "![](/img/z.jpg)", "static/img/z.jpg": "", "notes/Linux.pdf": "", "README.md": "x", "themes/t/a.md": "x"}.items(): (tmp_path / n).parent.mkdir(parents=True, exist_ok=True); (tmp_path / n).write_text(t)
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True); subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)

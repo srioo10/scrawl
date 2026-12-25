@@ -15,6 +15,7 @@ from agents import ask
 HOME = Path(os.environ.get("SCRAWL_HOME", Path.home() / ".local/share/scrawl"))      # the settings, the questions and when they're due
 CACHE = Path.home() / ".cache/scrawl"
 LOCK = threading.RLock(); SIDE, POOL = ThreadPoolExecutor(4), ThreadPoolExecutor(8)      # what can run next to each other
+TRIES = 4      # after this many a note goes out without the pages nobody can read
 S, B = {"type": "string"}, {"type": "boolean"}; L = lambda x: {"type": "array", "items": x}; O = lambda **k: {"type": "object", "properties": k}
 
 
@@ -44,23 +45,27 @@ def cached(key, make):
 def picture(png): return cached(READ.encode() + png, lambda: ask(READ, O(markdown=S), png))["markdown"].strip()
 
 
+class Unread(RuntimeError): pass      # some pages are missing, so the note has to wait
+
+
 def text_of(f):
-    """(what the file says, page pictures). A typed PDF is just read, only handwriting goes to an agent."""
+    """(what the file says, page pictures, pages that couldn't be read). A typed PDF is just read, only handwriting goes to an agent."""
     kind = f.suffix.lower()
-    if kind == ".md": return re.sub(r"\A(---|\+\+\+)\n.*?\n\1\n", "", f.read_text(errors="replace"), flags=re.S).strip(), []
+    if kind == ".md": return re.sub(r"\A(---|\+\+\+)\n.*?\n\1\n", "", f.read_text(errors="replace"), flags=re.S).strip(), [], []
     if kind == ".pdf":
         typed = subprocess.run(["pdftotext", "-layout", str(f), "-"], capture_output=True, text=True, check=True).stdout; count = max(1, typed.count("\f"))
-        if len(typed.split()) > 60 * count: return typed.replace("\f", "\n").strip(), []
+        if len(typed.split()) > 60 * count: return typed.replace("\f", "\n").strip(), [], []
         shot = lambda n: subprocess.run(["pdftoppm", "-r", "110", "-f", str(n), "-l", str(n), "-png", str(f)], capture_output=True, check=True).stdout
         pics = list(POOL.map(shot, range(1, count + 1)))
     else: pics = [subprocess.run(["magick", str(f), "-auto-orient", "-resize", "1400x1400>", "png:-"], capture_output=True, check=True).stdout]
+    missing = []
     def one(x):
         try: got = picture(x[1])
-        except Exception as e: print(f"  page {x[0]} couldn't be read: {str(e)[:120]}", flush=True); return ""
+        except Exception as e: print(f"  page {x[0]} couldn't be read: {str(e)[:120]}", flush=True); missing.append(x[0]); return ""
         print(f"  page {x[0]} of {len(pics)} read", flush=True); return got
     agents.sees(agents.agents()[0])      # the eye test once, before four pages want it at the same time
     with ThreadPoolExecutor(6) as p: got = list(p.map(one, enumerate(pics, 1)))
-    return "\n\n".join(got).strip(), pics
+    return "\n\n".join(got).strip(), pics, sorted(missing)
 
 
 # ---------- what's new on GitHub ----------
@@ -91,9 +96,13 @@ def pull():
         sha = hashlib.sha256(b"".join((root / f).read_bytes() for f in files)).hexdigest()
         if load()["done"].get(str(files[0])) == sha: continue
         print(f"{name}:", flush=True)
-        try: n += bool(write(name, [root / f for f in files]))
+        try: n += bool(write(name, [root / f for f in files], load().get("tries", {}).get(sha, 0) >= TRIES - 1))
+        except Unread as e:
+            if not agents.out_of_quota():
+                with LOCK: d = load(); t = d.setdefault("tries", {}); t[sha] = t.get(sha, 0) + 1; save(d)
+            print(f"  not written yet, I'll try again: {e}", flush=True); continue
         except Exception as e: print(f"  not written, I'll try again next time: {str(e)[:200]}", flush=True); continue
-        with LOCK: d = load(); d["done"][str(files[0])] = sha; save(d)
+        with LOCK: d = load(); d["done"][str(files[0])] = sha; d.get("tries", {}).pop(sha, None); save(d)
     print(f"{n} new note{'' if n == 1 else 's'}" if n else "nothing new", flush=True); return n
 
 
@@ -165,9 +174,9 @@ def newsworthy(g):
     return sorted([{**found[p["item"]], "why": p["why"]} for p in picks if 0 <= p["item"] < len(found)][:4], key=lambda x: x["date"], reverse=True)
 
 
-def note(name, g, near, pics, day):
+def note(name, g, near, pics, day, gone=()):
     line = lambda t: " ".join(t.split()); part = lambda title, rows: [f"## {title}", *rows, ""] if rows else []
-    body = [f"---\nfrom: {json.dumps(name, ensure_ascii=False)}\ndate: {day}\ntags: [scrawl]\n---\n", f"> [!abstract] {line(g['main'])}", ""]
+    body = [f"---\nfrom: {json.dumps(name, ensure_ascii=False)}\ndate: {day}\ntags: [scrawl]\n---\n", f"> [!abstract] {line(g['main'])}", "", *([f"> [!warning] Not in here: page {', '.join(map(str, gone))} of your notes couldn't be read. The pictures are at the end.", ""] if gone else [])]
     for s in g["sections"]: body += part(line(s["heading"]), [f"- {line(p)}" for p in s["points"]])
     body += part("Worth adding", [f"- {line(a)}" for a in g["added"]])
     if g["commands"]: body += ["## Commands", "```bash", *(f"{c['command']}    # {line(c['does'])}" for c in g["commands"]), "```", ""]
@@ -180,16 +189,18 @@ def note(name, g, near, pics, day):
     return "\n".join(body + ([f"> [!quote]- Your pages", *(f"> ![[{p}]]" for p in pics), ""] if pics else []))
 
 
-def write(name, files):
-    """One note out of a post, a PDF or a picture. Returns its path, or None if there's nothing in it yet."""
-    texts, pics = [], []
-    for f in files: t, p = text_of(f); texts.append(t); pics += p
+def write(name, files, anyway=False):
+    """One note out of a post, a PDF or a picture. Returns its path, or None if there's nothing in it yet.
+    While pages are missing it raises Unread. Pages that were read are kept, so the next try only asks for the others. With anyway it writes what there is and says which pages are missing."""
+    texts, pics, gone = [], [], []
+    for f in files: t, p, m = text_of(f); texts.append(t); gone += [len(pics) + n for n in m]; pics += p
     text = "\n\n".join(filter(None, texts))
+    if gone and not (anyway and text): raise Unread(f"{len(gone)} of {len(pics)} pages couldn't be read yet, the others are kept")
     if len(re.sub(r"[#*_>`-]", " ", text).split()) < 25: print("  too short to work with"); return None
     if len(text) > 60000: print("  very long, only the first 60,000 characters are used"); text = text[:60000]
     folder = out() / name; folder.mkdir(parents=True, exist_ok=True); shots = [f"{name} {i:02}.png" for i in range(1, len(pics) + 1)]
     for s, p in zip(shots, pics): (folder / s).write_bytes(p)
-    near = SIDE.submit(related, text, folder); g = digest(text); near = near.result(); path = put(folder / f"{name}.md", note(name, g, near, shots, today()))
+    near = SIDE.submit(related, text, folder); g = digest(text); near = near.result(); path = put(folder / f"{name}.md", note(name, g, near, shots, today(), gone))
     asked = ask(MAKE + "\n\n".join(f"HEADING {s['heading']}\n" + "\n".join(s["points"]) for s in g["sections"]), O(questions=L(O(heading=S, question=S, answer=S))))["questions"] if g["sections"] else []
     heads = {s["heading"]: "\n".join(s["points"]) for s in g["sections"]}; morgen = str(datetime.date.today() + datetime.timedelta(days=1))
     with LOCK:
@@ -363,4 +374,5 @@ def setup(repo, vault):
 if __name__ == "__main__":
     a = sys.argv[1:]; what = {"setup": (setup, 2, 2), "pull": (pull, 0, 0), "add": (lambda f: write(Path(f).stem, [Path(f)]), 1, 1), "ask": (quiz, 0, 0), "serve": (serve, 0, 1)}.get(a[0] if a else "")
     if not what or not what[1] <= len(a) - 1 <= what[2]: sys.exit(__doc__)
-    what[0](*a[1:])
+    try: what[0](*a[1:])
+    except Unread as e: sys.exit(f"  not written yet: {e}. Run this again later.")
