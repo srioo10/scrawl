@@ -1,5 +1,5 @@
 """No model and no website is asked here. Run: python -m pytest"""
-import datetime, json, os, subprocess, sys, threading, time, urllib.error, urllib.request
+import contextlib, io, datetime, json, os, subprocess, sys, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 import pytest
@@ -309,10 +309,27 @@ def test_the_agents_dont_keep_your_pages(monkeypatch):
 def test_a_fact_needs_a_sentence_on_a_real_page(manuals, monkeypatch):
     said = "Some words before. The x bit on a directory lets you enter it. " + "Something else entirely. " * 200; facts = [{"fact": f, "search": "folders"} for f in ("x on a folder lets you enter", "folders can fly", "folders are blue", "short")]
     monkeypatch.setattr(sources, "about_fact", lambda f, s: ["https://w.org/x"]); monkeypatch.setattr(sources, "text", lambda u: said)
-    monkeypatch.setattr(scrawl, "ask", lambda *a, **k: {"found": [{"fact": 0, "quote": "The x bit on a 'directory' lets  you enter it."}, {"fact": 1, "quote": "Folders have wings and they can fly."}, {"fact": 2, "quote": ""}, {"fact": 3, "quote": "Some words"}, {"fact": 77, "quote": "Some words before. The x bit"}]})
+    monkeypatch.setattr(scrawl, "ask", lambda *a, **k: {"found": [{"fact": 0, "quotes": ["The x bit on a 'directory' lets  you enter it."]}, {"fact": 1, "quotes": ["Folders have wings and they can fly."]}, {"fact": 2, "quotes": []}, {"fact": 3, "quotes": ["Some words"]}, {"fact": 3, "quotes": ["Some words before.", "Folders have wings and fly"]}, {"fact": 77, "quotes": ["Some words before. The x bit"]}]})
     assert scrawl.proven(facts) == {"x on a folder lets you enter": "https://w.org/x"} and scrawl.proven([]) == {}      # a made-up quote, none, one that's too short, and a fact that doesn't exist
 
 
 def test_which_manual_a_line_belongs_to(manuals):
     assert [sources.first(l) for l in ("sudo chmod u+x a", "A=1 ls -l | grep x", "/usr/bin/find .", "echo 'x")] == ["chmod", "ls", "find", ""] and sources.first("Get-Service -Name x | select x", True) == "Get-Service" and sources.first(r"C:\\W\\icacls.exe C:\\", True) == "icacls"
     assert sources.manual("chmod")[0] == "https://gnu.org/chmod" and sources.manual("ls")[0] == "https://manned.org/ls" and sources.manual("frob") is None and "bash" in sources.check("ls | | x")
+
+
+def test_a_site_that_says_slow_down_is_asked_again(monkeypatch):
+    left, slept = [429, 429], []; monkeypatch.setattr(sources.time, "sleep", slept.append)
+    def opens(req, timeout):
+        assert "scrawl" not in req.headers["User-agent"]
+        if left: raise sources.urllib.error.HTTPError(req.full_url, left.pop(), "slow down", {"Retry-After": "48"}, None)
+        return contextlib.closing(io.BytesIO(b"the page"))
+    monkeypatch.setattr(sources.urllib.request, "urlopen", opens); assert sources.fetch("https://w.org/a") == "the page" and slept == [49, 49]
+    left[:] = [404]
+    with pytest.raises(sources.urllib.error.HTTPError): sources.fetch("https://w.org/b")
+    assert len(slept) == 2      # a page that isn't there is an answer
+
+
+def test_wiki_markup_reads_like_the_page(monkeypatch):
+    assert sources.plain("'''Hard links''' can't cross [[File system|file systems]].<ref>x</ref>{{Cite|a={{b}}}} Use {{ic|ln -s}} &amp; [https://a.b that].") == "Hard links can't cross file systems. Use ln -s & that."
+    monkeypatch.setattr(sources, "get", lambda url, days: "#REDIRECT [[Zombie process#x]]" if "Defunct" in url else "A [[process]] that ended." if "Zombie_process" in url else None); assert sources.text("https://en.wikipedia.org/wiki/Defunct") == "A process that ended."

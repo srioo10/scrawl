@@ -1,17 +1,28 @@
 """Facts that don't come from a model: how commands really work, and what's being attacked right now."""
-import datetime, io, json, re, shlex, subprocess, time, urllib.error, urllib.parse, urllib.request, zipfile
+import collections, datetime, html, io, json, re, shlex, subprocess, threading, time, urllib.error, urllib.parse, urllib.request, zipfile
 from pathlib import Path
 
 CACHE = Path.home() / ".cache/scrawl/web"
 BUILTIN = {"cd", "export", "alias", "unalias", "source", "umask", "jobs", "fg", "bg", "ulimit", "history", "set", "unset", "type", "read", "wait", "exec", "exit"}
 
 
+TURN = collections.defaultdict(threading.Lock)      # every site is asked one thing at a time
+def fetch(url):
+    """What a site answers. When it says we ask too much, we wait as long as it wants and try again, because a refusal isn't an answer."""
+    with TURN[urllib.parse.urlsplit(url).netloc]:
+        for i in range(4):
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; reads documentation pages)"}), timeout=20) as r: return r.read().decode(errors="replace")
+            except urllib.error.HTTPError as e:
+                if e.code not in (429, 503) or i == 3: raise
+                wait = e.headers.get("Retry-After") or ""; time.sleep(min(int(wait) + 1 if wait.isdigit() else 5 * 2 ** i, 65))
+
+
 def get(url, days):
     """A page, from the cache if it's fresh enough. None if it isn't there."""
     f = CACHE / re.sub(r"\W+", "_", url)[-150:]
     if f.is_file() and time.time() - f.stat().st_mtime < days * 86400: return f.read_text() or None
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "scrawl"}), timeout=20) as r: text = r.read().decode(errors="replace")
+    try: text = fetch(url)
     except urllib.error.HTTPError as e:
         if e.code != 404: return f.read_text() if f.is_file() else None
         text = ""
@@ -94,18 +105,18 @@ def check_windows(line):
         name = re.split(r"[\\/]", w[0])[-1].lower().removesuffix(".exe").removesuffix(".msc"); got = program(name, w[1].lower() if len(w) > 1 and w[1].isalpha() else "")
         if not got: return f"Microsoft's docs don't know {name}"
         for o in w[1:]:
-            if (m := re.match(r"(/[A-Za-z]+)(?=$|:)", o)) and m[1].lower() not in got[1].lower(): return f"{name} has no {m[1]}"
+            if (m := re.match(r"(/[A-Za-z]+)(?=$|:)", o)) and not re.search(re.escape(m[1].lower()) + r"(?![a-z])", got[1].lower()): return f"{name} has no {m[1]}"
     if cmds:
         for o in re.findall(r"\s-([A-Za-z]\w*)", bare):
             if o.lower() not in SHARED and not re.search(rf"-{o.lower()}", text): return f"{', '.join(sorted(cmds))} has no -{o}"
     return None
 
 
-WIKIS = (("https://wiki.archlinux.org/title/", "https://wiki.archlinux.org/api.php"), ("https://en.wikipedia.org/wiki/", "https://en.wikipedia.org/w/api.php"))
+WIKIS = (("https://wiki.archlinux.org/title/", "https://wiki.archlinux.org/api.php"), ("https://en.wikipedia.org/wiki/", "https://en.wikipedia.org/w/rest.php/v1/search/page"))
 def titles(api, words, most=4):
     """What a wiki's own search finds, best first."""
-    url = f"{api}?" + urllib.parse.urlencode({"action": "query", "list": "search", "format": "json", "srlimit": 4, "srsearch": words}); raw = get(url, 30)
-    try: return [x["title"] for x in json.loads(raw or "{}")["query"]["search"] if x["title"].isascii() and not re.search(r"\((disambiguation|[A-Z][a-zê]+)\)$" if "archlinux" in api else r"\(disambiguation\)", x["title"])][:most]
+    old = "archlinux" in api; url = f"{api}?" + urllib.parse.urlencode({"action": "query", "list": "search", "format": "json", "srlimit": 4, "srsearch": words} if old else {"q": words, "limit": 4}); raw = get(url, 30)
+    try: got = json.loads(raw or "{}"); return [x["title"] for x in (got["query"]["search"] if old else got["pages"]) if x["title"].isascii() and not re.search(r"\((disambiguation|[A-Z][a-z]+)\)$" if old else r"\(disambiguation\)", x["title"])][:most]
     except (ValueError, KeyError, TypeError): (CACHE / re.sub(r"\W+", "_", url)[-150:]).unlink(missing_ok=True); return []      # an error isn't worth keeping
 def address(base, title): return base + urllib.parse.quote(title.replace(" ", "_"), safe="/:()")
 
@@ -113,7 +124,7 @@ def address(base, title): return base + urllib.parse.quote(title.replace(" ", "_
 def about_fact(fact, search):
     """The pages where a fact could be written: what both wikis find for the topic, and for the fact's own words."""
     own = " ".join(sorted({w for w in re.findall(r"[A-Za-z][\w-]{3,}", fact) if w.lower() not in PLAIN | COMMON}, key=lambda w: (w.islower(), -len(w)))[:4])
-    return list(dict.fromkeys(address(b, t) for q in (search, own) if q for b, a in WIKIS for t in titles(a, q, 2)))
+    return list({u.lower(): u for u in (address(b, t) for b, a in WIKIS for t in (titles(a, search, 2) if search else []) or titles(a, own, 1))}.values())
 COMMON = set("with from that this when only into than their they them there which while where have does each other same without can't cannot before after instead because even every never always still they're would".split())
 
 
@@ -127,18 +138,23 @@ def page(name, search):
     return None
 
 
+def plain(t):
+    """Wiki markup as the sentences a reader sees."""
+    t = re.sub(r"<!--.*?-->|<ref[^>/]*/>|<ref[^>]*>.*?</ref>", "", t, flags=re.S); t = re.sub(r"\{\{(?:ic|bc|hc|man|Pkg|AUR|codes?|mono|tt|kbd|samp|key press|nowrap|em|strong)\|(?:1=)?([^{}]*)\}\}", lambda m: m[1].replace("|", " "), t, flags=re.I)
+    t = re.sub(r"\{\{(?:Note|Tip|Warning)\|((?:[^{}]|\{\{[^{}]*\}\})*)\}\}", r"\1", t)
+    for _ in range(4): t = re.sub(r"\{\{[^{}]*\}\}", "", t)
+    t = re.sub(r"\[\[(?:File|Image|Category):[^\]]*\]\]", "", t); t = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]|]*)\]\]", r"\1", t); t = re.sub(r"\[https?://\S+ ([^\]]*)\]", r"\1", t)
+    return html.unescape(re.sub(r"<[^>\n]{1,80}>|'{2,}", "", t))
+
+
 def text(url):
-    """What an Arch Wiki or Wikipedia page says, as plain text."""
+    """What an Arch Wiki or Wikipedia page says."""
     title = urllib.parse.unquote(url.split("/title/")[-1].split("/wiki/")[-1])
-    if "archlinux" in url:
-        for _ in range(3):
-            t = get("https://wiki.archlinux.org/index.php?" + urllib.parse.urlencode({"title": title, "action": "raw"}), 30) or ""; m = re.match(r"#redirect\s*:?\s*\[\[([^\]#|]+)", t, re.I)
-            if not m: return t
-            title = m[1].strip()
-        return ""
-    raw = get("https://en.wikipedia.org/w/api.php?" + urllib.parse.urlencode({"action": "query", "prop": "extracts", "explaintext": 1, "redirects": 1, "format": "json", "titles": title}), 30)
-    try: return next(iter(json.loads(raw or "{}")["query"]["pages"].values())).get("extract", "")
-    except (ValueError, KeyError, StopIteration): return ""
+    for _ in range(3):
+        t = get(("https://wiki.archlinux.org/index.php?" + urllib.parse.urlencode({"title": title, "action": "raw"})) if "archlinux" in url else f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'), safe='/:()')}?action=raw", 30) or ""; m = re.match(r"\s*#redirect\s*:?\s*\[\[([^\]#|]+)", t, re.I)
+        if not m: return plain(t)
+        title = m[1].strip()
+    return ""
 
 
 def first(line, windows=False):
@@ -158,13 +174,15 @@ def manual(name, windows=False):
 
 
 flat = lambda t: " ".join(re.sub(r"[\[\]{}'`*|=\"\u2018\u2019\u201c\u201d]+", " ", t.lower()).split())
-def passages(fact, docs, most=4):
-    """The parts of these pages that share the most and rarest words with a fact: [(address, part)]."""
-    stems = lambda t: {w[:6] for w in re.findall(r"[a-z0-9_/.-]{3,}", t.lower())}; mine = stems(fact) - {w[:6] for w in COMMON | {"the", "and", "for", "are", "not"}}
-    parts = [(u, t[i:i + 1500]) for u, t in docs for i in range(0, min(len(t), 400000), 900)]
+def passages(fact, docs, most=10, each=5):
+    """The parts of these pages that share the most and rarest words with a fact: [(address, part)]. A few from every page, so one long page can't hide the rest."""
+    stems = lambda t: {w.rstrip("s.")[:6] for w in re.findall(r"[a-z0-9_/.-]{3,}", t.lower())}; mine = stems(fact) - {w[:6] for w in COMMON | {"the", "and", "for", "are", "not"}}
+    parts = [(u, t[i:i + 900]) for u, t in docs for i in range(0, min(len(t), 400000), 550)]
     if not parts: return []
-    have = [mine & stems(p) for _, p in parts]; rare = {w: 1 / (1 + sum(w in h for h in have)) ** .5 for w in mine}
-    return [parts[i] for i in sorted(range(len(parts)), key=lambda i: -sum(rare[w] for w in have[i]))[:most] if have[i]]
+    have = [mine & stems(p) for _, p in parts]; rare = {w: 1 / (1 + sum(w in h for h in have)) ** .5 for w in mine}; best, per = [], collections.Counter()
+    for i in sorted(range(len(parts)), key=lambda i: -sum(rare[w] for w in have[i])):
+        if have[i] and per[parts[i][0]] < each and len(best) < most: best.append(parts[i]); per[parts[i][0]] += 1
+    return best
 
 
 def pages(text, most=12):
