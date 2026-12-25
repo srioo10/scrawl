@@ -39,7 +39,7 @@ export SCRAWL_AGENT="opencode; claude"                    # your own order
 export SCRAWL_AGENT="some-agent --ask {prompt} {image}"   # any other command
 ```
 
-I've tested all three. Six handwritten pages took about a minute with Claude and up to 7 minutes with the free ones.
+I've tested all three. Six handwritten pages took 3 minutes with Claude and up to 7 minutes with the free ones.
 
 ## Use it
 
