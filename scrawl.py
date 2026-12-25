@@ -4,7 +4,7 @@
   scrawl.py pull                fetch what's new on GitHub and write it up
   scrawl.py add FILE            the same for one file on this computer
   scrawl.py ask                 today's five questions, here in the terminal
-  scrawl.py serve [port]        today's five questions on an iPad or phone, and a look for new notes every half hour"""
+  scrawl.py serve [port]        today's five questions on an iPad or phone, and a look for new notes every minute"""
 import collections, datetime, hashlib, hmac, http.server, json, math, os, random, re, secrets, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -14,7 +14,7 @@ from agents import ask
 
 HOME = Path(os.environ.get("SCRAWL_HOME", Path.home() / ".local/share/scrawl"))      # the settings, the questions and when they're due
 CACHE = Path.home() / ".cache/scrawl"
-LOCK = threading.RLock()
+LOCK = threading.RLock(); SIDE, POOL = ThreadPoolExecutor(4), ThreadPoolExecutor(8)      # what can run next to each other
 S, B = {"type": "string"}, {"type": "boolean"}; L = lambda x: {"type": "array", "items": x}; O = lambda **k: {"type": "object", "properties": k}
 
 
@@ -52,14 +52,14 @@ def text_of(f):
         typed = subprocess.run(["pdftotext", "-layout", str(f), "-"], capture_output=True, text=True, check=True).stdout; count = max(1, typed.count("\f"))
         if len(typed.split()) > 60 * count: return typed.replace("\f", "\n").strip(), []
         shot = lambda n: subprocess.run(["pdftoppm", "-r", "110", "-f", str(n), "-l", str(n), "-png", str(f)], capture_output=True, check=True).stdout
-        pics = [shot(n) for n in range(1, count + 1)]
+        pics = list(POOL.map(shot, range(1, count + 1)))
     else: pics = [subprocess.run(["magick", str(f), "-auto-orient", "-resize", "1400x1400>", "png:-"], capture_output=True, check=True).stdout]
     def one(x):
         try: got = picture(x[1])
         except Exception as e: print(f"  page {x[0]} couldn't be read: {str(e)[:120]}", flush=True); return ""
         print(f"  page {x[0]} of {len(pics)} read", flush=True); return got
     agents.sees(agents.agents()[0])      # the eye test once, before four pages want it at the same time
-    with ThreadPoolExecutor(4) as p: got = list(p.map(one, enumerate(pics, 1)))
+    with ThreadPoolExecutor(6) as p: got = list(p.map(one, enumerate(pics, 1)))
     return "\n\n".join(got).strip(), pics
 
 
@@ -144,22 +144,25 @@ def compiles(lang, code):
 
 def digest(text):
     """The condensed note as data, with everything out that couldn't be confirmed."""
-    g = ask(DIGEST + text, DIGESTS); writer = agents.last; print(f"  condensed by {writer}", flush=True); out_ = []
-    keep = []
-    for c in g["commands"]:
-        bad = sources.check(c["command"]); out_.append(f"`{c['command']}`: {bad}") if bad else keep.append(c)
-    g["commands"] = keep; g["tools"] = [{**t, "link": a[0]} for t in g["tools"] if (a := sources.about(t["name"]))]; g["code"] = [c for c in g["code"] if compiles(c["lang"], c["code"])]
+    g = ask(DIGEST + text, DIGESTS); writer = getattr(agents.here, "last", None); print(f"  condensed by {writer}", flush=True); out_ = []
+    keep = []; news = SIDE.submit(newsworthy, g)
+    for c, bad in zip(g["commands"], list(POOL.map(lambda c: sources.check(c["command"]), g["commands"]))):
+        out_.append(f"`{c['command']}`: {bad}") if bad else keep.append(c)
+    g["commands"] = keep; g["tools"] = [{**t, "link": a[0]} for t, a in zip(g["tools"], list(POOL.map(lambda t: sources.about(t["name"]), g["tools"]))) if a]; g["code"] = [c for c in g["code"] if compiles(c["lang"], c["code"])]
     claims = [("NOTES " + p, s["points"], p) for s in g["sections"] for p in s["points"]] + [("ADDED " + a, g["added"], a) for a in g["added"]] + [(f"COMMAND `{c['command']}` {c['does']}", g["commands"], c) for c in g["commands"]] + [(f"TOOL {t['name']}: {t['why']}", g["tools"], t) for t in g["tools"]] + [(f"CODE that shows: {c['shows']}\n{c['code']}", g["code"], c) for c in g["code"]] + [(f"MISTAKE they wrote: {w['wrote']}. Right is: {w['right']}", g["wrong"], w) for w in g["wrong"]]
-    ok = {v["claim"]: v["ok"] for v in ask(JUDGE + text + "\n\nCLAIMS\n" + "\n".join(f"{i}. {c[0]}" for i, c in enumerate(claims)), O(verdicts=L(O(claim={"type": "integer"}, ok=B))), not_by=writer)["verdicts"]}; print(f"  checked by {agents.last}", flush=True)
+    ok = {v["claim"]: v["ok"] for v in ask(JUDGE + text + "\n\nCLAIMS\n" + "\n".join(f"{i}. {c[0]}" for i, c in enumerate(claims)), O(verdicts=L(O(claim={"type": "integer"}, ok=B))), not_by=writer)["verdicts"]}; print(f"  checked by {getattr(agents.here, 'last', None)}", flush=True)
     for i, (say, where, x) in enumerate(claims):
         if not ok.get(i): where.remove(x); out_.append(say.split("\n")[0]) if not say.startswith("MISTAKE") else None
-    g["sections"] = [s for s in g["sections"] if s["points"]]; g["dropped"] = out_
-    found = sources.exploited(g["products"], today())[:12] + sources.stories(g["search"], today())[:12]; g["news"] = []
-    if found:
-        try: picks = ask(NEWS + g["main"] + "\n" + ", ".join(s["heading"] for s in g["sections"]) + "\n\n" + "\n".join(f"{i}. {x['date']} {x['title']}: {x['about']}" for i, x in enumerate(found)), O(keep=L(O(item={"type": "integer"}, why=S))))["keep"]
-        except RuntimeError: picks = []
-        g["news"] = sorted([{**found[p["item"]], "why": p["why"]} for p in picks if 0 <= p["item"] < len(found)][:4], key=lambda x: x["date"], reverse=True)
-    return g
+    g["sections"] = [s for s in g["sections"] if s["points"]]; g["dropped"] = out_; g["news"] = news.result(); return g
+
+
+def newsworthy(g):
+    """What's in the news about this topic, looked for while the claims are being checked."""
+    found = sources.exploited(g["products"], today())[:12] + sources.stories(g["search"], today())[:12]
+    if not found: return []
+    try: picks = ask(NEWS + g["main"] + "\n" + ", ".join(s["heading"] for s in g["sections"]) + "\n\n" + "\n".join(f"{i}. {x['date']} {x['title']}: {x['about']}" for i, x in enumerate(found)), O(keep=L(O(item={"type": "integer"}, why=S))))["keep"]
+    except RuntimeError: return []
+    return sorted([{**found[p["item"]], "why": p["why"]} for p in picks if 0 <= p["item"] < len(found)][:4], key=lambda x: x["date"], reverse=True)
 
 
 def note(name, g, near, pics, day):
@@ -186,7 +189,7 @@ def write(name, files):
     if len(text) > 60000: print("  very long, only the first 60,000 characters are used"); text = text[:60000]
     folder = out() / name; folder.mkdir(parents=True, exist_ok=True); shots = [f"{name} {i:02}.png" for i in range(1, len(pics) + 1)]
     for s, p in zip(shots, pics): (folder / s).write_bytes(p)
-    g = digest(text); near = related(text, folder); path = put(folder / f"{name}.md", note(name, g, near, shots, today()))
+    near = SIDE.submit(related, text, folder); g = digest(text); near = near.result(); path = put(folder / f"{name}.md", note(name, g, near, shots, today()))
     asked = ask(MAKE + "\n\n".join(f"HEADING {s['heading']}\n" + "\n".join(s["points"]) for s in g["sections"]), O(questions=L(O(heading=S, question=S, answer=S))))["questions"] if g["sections"] else []
     heads = {s["heading"]: "\n".join(s["points"]) for s in g["sections"]}; morgen = str(datetime.date.today() + datetime.timedelta(days=1))
     with LOCK:
@@ -337,10 +340,14 @@ class Page(http.server.BaseHTTPRequestHandler):
 def serve(port="8321"):
     out(); d = load(); save(d)
     def look():
+        """Asks GitHub every minute if something was uploaded, which costs next to nothing, and only then gets to work. Every half hour it looks anyway, for what didn't work before."""
+        seen, last = None, 0
         while True:
-            try: pull()
-            except Exception as e: print(f"couldn't look for new notes: {str(e)[:150]}", flush=True)
-            time.sleep(1800)
+            try:
+                head = git("ls-remote", d["repo"], "HEAD").split()[:1] if d["repo"] else None
+                if head != seen or time.time() - last > 1800: last = time.time(); pull(); seen = head
+            except Exception as e: print(f"couldn't look for new notes: {str(e)[:150]}", flush=True); seen = None; time.sleep(240)
+            time.sleep(60)
     threading.Thread(target=look, daemon=True).start()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s: s.connect(("192.0.2.1", 9)); ip = s.getsockname()[0]      # sends nothing, only finds this computer's address
     print(f"{len(todays(d, today()))} questions today. Open this on the iPad: http://{ip}:{port}/{d['token']}/", flush=True)

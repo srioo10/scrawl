@@ -49,7 +49,7 @@ I've tested opencode's free models and Claude Code. Six handwritten pages took a
 ./scrawl.py serve
 ```
 
-`serve` shows the address to open on the iPad, and looks for new notes every half hour. From the iPad, upload a PDF, a picture or a Markdown file to the repo on github.com and that's it. `pull` looks right now, `add FILE` takes a file from the computer, `ask` puts the questions in the terminal.
+`serve` shows the address to open on the iPad, and looks for new notes every minute. From the iPad, upload a PDF, a picture or a Markdown file to the repo on github.com and that's it. `pull` looks right now, `add FILE` takes a file from the computer, `ask` puts the questions in the terminal.
 
 It needs Python 3.10, git, ImageMagick, `pdftoppm` and `pdftotext`.
 

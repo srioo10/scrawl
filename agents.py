@@ -1,9 +1,14 @@
 """Asks any AI agent that runs in a terminal, and only accepts an answer in the right shape."""
-import base64, json, os, random, re, shlex, shutil, signal, subprocess, tempfile
+import base64, json, os, queue, random, re, shlex, shutil, signal, subprocess, tempfile, threading, time
 from pathlib import Path
 
 EYES = Path.home() / ".cache/scrawl/eyes.json"      # which agents can really see a picture
 GOOD = ("mimo", "deepseek", "muse", "hy4")          # free opencode models that read handwriting well in December 2026, tried first
+PATIENCE = (40, 18)                                  # seconds before the next agent starts too: for text, for a picture
+tired = {}                                           # groups of agents that are out of quota, and until when
+here = threading.local()                             # what belongs to one question only
+class Tired(OSError): pass
+def group(agent): return "free models" if agent.startswith("opencode opencode/") else agent
 slow = set()                                         # agents that got stuck in this run, they go last from then on
 last = None                                          # the agent that gave the last answer
 
@@ -35,13 +40,16 @@ def agents():
 
 
 def call(cmd, folder, limit, text=None):
-    """What a program prints. When the time is up everything it started goes too, or a stuck helper would keep us waiting."""
-    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as given:
-        given.write(text or ""); given.seek(0); p = subprocess.Popen(cmd, stdin=given, stdout=out, stderr=subprocess.DEVNULL, cwd=folder, start_new_session=True)
-        try: p.wait(limit)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL); p.wait(); raise
-        out.seek(0); return out.read()
+    """What a program prints. When the time is up, or another agent was faster, everything it started goes too, or a stuck helper would keep us waiting."""
+    stop = getattr(here, "stop", None)
+    with tempfile.TemporaryFile("w+") as out, tempfile.TemporaryFile("w+") as err, tempfile.TemporaryFile("w+") as given:
+        given.write(text or ""); given.seek(0); p = subprocess.Popen(cmd, stdin=given, stdout=out, stderr=err, cwd=folder, start_new_session=True); end = time.monotonic() + limit
+        while p.poll() is None:
+            if time.monotonic() > end or stop and stop.is_set(): os.killpg(p.pid, signal.SIGKILL); p.wait(); raise subprocess.TimeoutExpired(cmd[0], limit)
+            time.sleep(.03)
+        out.seek(0); err.seek(0); said = out.read()
+        if p.returncode and (m := re.search(r"[^\n]*usage limit[^\n]*", said[-3000:] + "\n" + err.read()[-3000:], re.I)): raise Tired(m.group().strip()[:150])
+        return said
 
 
 def run(agent, prompt, image=None, limit=150):
@@ -95,16 +103,32 @@ def sample(s): return {k: sample(v) for k, v in s["properties"].items()} if s["t
 
 
 def ask(prompt, shape, image=None, not_by=None):
-    """An answer in this shape from the first agent that manages it. not_by: an agent that shouldn't check its own work, if there's another."""
+    """An answer in this shape from the first agent that manages it. When one takes long, the next one starts next to it and the faster one wins.
+    not_by: an agent that shouldn't check its own work, if there's another."""
     global last
-    all_ = sorted(agents(), key=lambda a: (a in slow, a == not_by)); why = "no agent can see pictures" if image else ""
-    for agent in all_:
-        if image and not sees(agent): continue
-        extra = ""
-        for _ in range(2):
-            try: text = run(agent, prompt + "\n\nReply with one JSON object and nothing else, in exactly this shape (lists can be empty or longer):\n" + json.dumps(sample(shape)) + extra, image, 60 if image else 150)
-            except (subprocess.TimeoutExpired, OSError) as e: why = f"{agent}: {type(e).__name__}"; slow.add(agent); break
-            got = parse(text); bad = wrong(got, shape) if got is not None else "that wasn't JSON"
-            if not bad: last = agent; return got
-            why = f"{agent}: {bad}"; extra = f"\n\nYour last answer didn't fit: {bad}. Send the whole object again."
+    now = time.monotonic(); all_ = sorted((a for a in agents() if tired.get(group(a), 0) < now), key=lambda a: (a in slow, a == not_by)); why = "all agents are out of quota for now" if not all_ else "no agent can see pictures" if image else ""
+    news = queue.Queue(); stop = threading.Event(); running = 0; shape_ = "\n\nReply with one JSON object and nothing else, in exactly this shape (lists can be empty or longer):\n" + json.dumps(sample(shape))
+    def one(agent):
+        here.stop = stop; extra = why = ""
+        try:
+            if image and not sees(agent): return news.put((agent, None, ""))
+            for _ in range(2):
+                got = parse(run(agent, prompt + shape_ + extra, image, 60 if image else 150)); bad = wrong(got, shape) if got is not None else "that wasn't JSON"
+                if not bad: return news.put((agent, got, None))
+                why = f"{agent}: {bad}"; extra = f"\n\nYour last answer didn't fit: {bad}. Send the whole object again."
+        except Tired as e: tired[group(agent)] = time.monotonic() + 1800; why = f"{agent}: {e}"
+        except (subprocess.TimeoutExpired, OSError) as e:
+            why = f"{agent}: {type(e).__name__}"
+            if not stop.is_set(): slow.add(agent)
+        news.put((agent, None, why))
+    try:
+        while all_ or running:
+            while all_ and tired.get(group(all_[0]), 0) > time.monotonic(): all_.pop(0)
+            if all_ and running < 3: threading.Thread(target=one, args=(all_.pop(0),), daemon=True).start(); running += 1
+            try: agent, got, bad = news.get(timeout=(PATIENCE[bool(image)] if all_ and running < 3 else None)) if running else (None, None, "")
+            except queue.Empty: continue
+            running -= 1 if agent else 0
+            if got is not None: last = here.last = agent; return got
+            why = bad or why
+    finally: stop.set()
     raise RuntimeError(f"no agent gave a usable answer ({why})")

@@ -39,6 +39,20 @@ def test_a_bad_agent_gets_one_more_try_and_then_the_next_one_goes(monkeypatch):
     with pytest.raises(RuntimeError): agents.ask("x", shape)
 
 
+def test_a_slow_agent_gets_company_and_is_stopped(monkeypatch, tmp_path):
+    shape = {"type": "object", "properties": {"ok": {"type": "boolean"}}}; late = tmp_path / "late"; monkeypatch.setattr(agents, "PATIENCE", (.2, .2)); monkeypatch.setattr(agents, "slow", set())
+    monkeypatch.setattr(agents, "agents", lambda: [f"bash -c 'sleep 2; touch {late}' {{prompt}}", """bash -c 'echo "{\\"ok\\": true}"' {prompt}"""]); t = time.time(); assert agents.ask("x", shape) == {"ok": True} and time.time() - t < 1; time.sleep(2.2); assert not late.exists()
+
+
+def test_out_of_quota_is_asked_once_and_then_left_alone(monkeypatch):
+    seen = []; shape = {"type": "object", "properties": {"ok": {"type": "boolean"}}}; monkeypatch.setattr(agents, "tired", {}); monkeypatch.setattr(agents, "agents", lambda: ["opencode opencode/a-free", "opencode opencode/b-free", "claude x"])
+    def run(a, p, i=None, limit=0):
+        seen.append(a)
+        if "free" in a: raise agents.Tired("Free usage limit reached")
+        return '{"ok": true}'
+    monkeypatch.setattr(agents, "run", run); agents.ask("x", shape); agents.ask("x", shape); assert seen == ["opencode opencode/a-free", "claude x", "claude x"]
+
+
 def test_any_command_can_be_the_agent_and_a_stuck_one_is_stopped(monkeypatch):
     monkeypatch.setenv("SCRAWL_AGENT", "echo {prompt}; claude haiku"); assert agents.agents() == ["echo {prompt}", "claude haiku"]; assert agents.run("echo {prompt}", 'say "hi"; $HOME') == 'say "hi"; $HOME\n'
     assert agents.run("echo {prompt}", "x", b"png") == ""      # no {image}, so it can't have seen it
