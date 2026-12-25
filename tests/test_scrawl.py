@@ -288,8 +288,8 @@ def test_two_notes_at_once_and_typed_text_that_is_long(desk, monkeypatch):
 
 
 def test_switched_off_in_the_middle_it_goes_on_afterwards(desk, home, monkeypatch):
-    go, until, *_ = desk; go("new", b'{"name": "G"}'); go("in/G", pages(home), **{"X-Name": "Scan.pdf"}); (scrawl.HOME / "in/empty").mkdir(); monkeypatch.setattr(scrawl.http.server.ThreadingHTTPServer, "serve_forever", lambda self: None); monkeypatch.setattr(scrawl, "pull", lambda: 0)
-    scrawl.serve("0"); assert until("G", "done", "failed")["step"] == "done" and not (scrawl.HOME / "in/empty").exists()
+    go, until, *_ = desk; go("new", b'{"name": "G"}'); go("in/G", pages(home), **{"X-Name": "Scan.pdf"}); (scrawl.HOME / "in/empty").mkdir(); go("new", b'{"name": "Half"}'); go("in/Half", pages(home), **{"X-Name": "Scan.pdf"}); (scrawl.HOME / "ready").mkdir(); (scrawl.HOME / "ready/G").touch(); monkeypatch.setattr(scrawl.http.server.ThreadingHTTPServer, "serve_forever", lambda self: None); monkeypatch.setattr(scrawl, "pull", lambda: 0)
+    scrawl.serve("0"); assert until("G", "done", "failed")["step"] == "done" and not (scrawl.HOME / "in/empty").exists() and "Half" not in [n for n, w in scrawl.work.items() if w["step"] in ("reading", "condensing", "done")]      # half an upload isn't a note
 
 
 def test_windows_commands_are_looked_up_in_microsofts_docs(monkeypatch):
@@ -333,3 +333,12 @@ def test_a_site_that_says_slow_down_is_asked_again(monkeypatch):
 def test_wiki_markup_reads_like_the_page(monkeypatch):
     assert sources.plain("'''Hard links''' can't cross [[File system|file systems]].<ref>x</ref>{{Cite|a={{b}}}} Use {{ic|ln -s}} &amp; [https://a.b that].") == "Hard links can't cross file systems. Use ln -s & that."
     monkeypatch.setattr(sources, "get", lambda url, days: "#REDIRECT [[Zombie process#x]]" if "Defunct" in url else "A [[process]] that ended." if "Zombie_process" in url else None); assert sources.text("https://en.wikipedia.org/wiki/Defunct") == "A process that ended."
+
+
+def test_a_picture_this_computer_cant_open_is_refused_right_away(desk):
+    go, *_ = desk; go("new", b'{"name": "P"}'); code, said = go("in/P", b"not a photo", **{"X-Name": "IMG_1.heic"}); assert code == 400 and "JPEG" in (said if isinstance(said, dict) else json.loads(said))["error"] and not list((scrawl.HOME / "in/P").iterdir())
+    assert go("in/P", b"x", **{"X-Name": "run.sh"})[0] == 400
+
+
+def test_a_broken_pdf_says_so(desk):
+    go, until, *_ = desk; go("new", b'{"name": "Q"}'); go("in/Q", b"%PDF-1.4 broken", **{"X-Name": "a.pdf"}); go("read/Q", b"{}"); assert "PDF" in until("Q", "failed")["why"]

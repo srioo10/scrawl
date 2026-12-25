@@ -34,7 +34,7 @@ header{display:flex;align-items:center;gap:14px;padding:max(20px,env(safe-area-i
 </style>
 <main id="home"><header><h1>Your notes</h1><button id="ask" class="main" hidden></button></header><div id="shelf"></div></main>
 <main id="one" hidden><header><button id="back">All notes</button><h1 id="name"></h1><span id="busy" role="status" hidden></span><button id="go" class="main" hidden></button></header><nav id="index" aria-label="Index"><input id="find" type="search" placeholder="Find a step or tag" aria-label="Find a step, tag or command"><div id="rows"></div></nav><div id="pages"></div><article id="sheet" tabindex="0"></article></main>
-<input id="pick" type="file" multiple accept=".pdf,.md,image/*" hidden><div id="say" role="status"></div>
+<input id="pick" type="file" multiple accept=".pdf,.md,image/jpeg,image/png,image/webp,.heic" hidden><div id="say" role="status"></div>
 <script>
 const $ = i => document.getElementById(i), make = (t, p = {}, ...c) => { const e = Object.assign(document.createElement(t), p); e.append(...c); return e }, plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`, AWAY = "The laptop didn't answer. Is it awake and on the same Wi-Fi?"
 let notes = [], one = null, topic = '', sayT; const say = t => { $('say').textContent = t; $('say').className = 'up'; clearTimeout(sayT); sayT = setTimeout(() => $('say').className = '', 4200) }
@@ -105,9 +105,13 @@ function md(text) {
 }
 
 // ---------- handing in ----------
+async function jpeg(f) {      // iPad photos can be HEIC, which many computers can't open, but the iPad can
+  if (!/heic|heif/i.test(f.type + f.name)) return f
+  try { const p = await createImageBitmap(f), c = Object.assign(document.createElement('canvas'), { width: p.width, height: p.height }); c.getContext('2d').drawImage(p, 0, 0); const b = await new Promise(r => c.toBlob(r, 'image/jpeg', .9)); return b ? new File([b], f.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : f } catch { return f }
+}
 async function hand(files) {
   files = [...files]; if (!files.length) return; const groups = [], pics = files.filter(f => /^image\//.test(f.type)); for (const f of files) if (!pics.includes(f)) groups.push([f.name.replace(/\.\w+$/, ''), [f]]); if (pics.length) groups.push([/^(image|img|photo|\d)/i.test(pics[0].name) ? `Pages from ${new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}` : pics[0].name.replace(/\.\w+$/, ''), pics])      // several pictures at once are the pages of one note
-  let last; for (const [name, list] of groups) { say(`Sending ${name}`); const r = await post('new', JSON.stringify({ name })); if (!r?.name) return; let ok = true; for (const f of list) ok &&= !!(await post('in/' + enc(r.name), f, { 'X-Name': enc(f.name) }))?.ok; if (!ok) continue; await post('read/' + enc(r.name)); last = r.name } if (last) go(last)
+  let last; for (const [name, list] of groups) { say(`Sending ${name}`); const r = await post('new', JSON.stringify({ name })); if (!r?.name) return; let ok = true; for (let f of list) { f = await jpeg(f); ok &&= !!(await post('in/' + enc(r.name), f, { 'X-Name': enc(f.name) }))?.ok } if (!ok) continue; await post('read/' + enc(r.name)); last = r.name } if (last) go(last)
 }
 $('pick').onchange = e => { hand(e.target.files); e.target.value = '' }; addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('over') }); addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('over') }); addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('over'); hand(e.dataTransfer.files) })
 

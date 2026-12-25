@@ -444,7 +444,7 @@ def hand_in(name, again=False):
     at = HOME / "in" / name
     try:
         with SEAT:
-            if at.is_dir(): done = write(name, sorted(at.iterdir()), again); shutil.rmtree(at)
+            if at.is_dir(): done = write(name, sorted(at.iterdir()), again); shutil.rmtree(at); (HOME / "ready" / name).unlink(missing_ok=True)
             else:
                 x = shelf_note(name); kept(name).mkdir(parents=True, exist_ok=True); (kept(name) / "texts.json").write_text(json.dumps(x["texts"], ensure_ascii=False))
                 if x["old"]:      # the first version's long copy leaves the vault, but isn't deleted
@@ -522,12 +522,14 @@ class Page(http.server.BaseHTTPRequestHandler):
         if not self.known(name): self.close_connection = True; return self.say("not here", "text/plain", 404)
         if kind == "read":
             if name in work and work[name]["step"] in ("reading", "condensing", "questions"): return self.say({"ok": True})
-            again = name in work and work[name]["step"] == "failed" and (HOME / "in" / name).is_dir(); going(name, step="reading" if (HOME / "in" / name).is_dir() else "condensing", why=""); threading.Thread(target=hand_in, args=(name, again), daemon=True).start(); return self.say({"ok": True})
+            (HOME / "ready").mkdir(exist_ok=True); (HOME / "ready" / name).touch(); again = name in work and work[name]["step"] == "failed" and (HOME / "in" / name).is_dir(); going(name, step="reading" if (HOME / "in" / name).is_dir() else "condensing", why=""); threading.Thread(target=hand_in, args=(name, again), daemon=True).start(); return self.say({"ok": True})
         at = HOME / "in" / name; at.mkdir(exist_ok=True); file = clean(urllib.parse.unquote(self.headers.get("X-Name", ""))).lstrip(".") or "page"; f = at / f"{len(list(at.iterdir())):03} {file}"; left = size
         if f.suffix.lower() not in (".pdf", ".png", ".jpg", ".jpeg", ".heic", ".webp", ".md"): self.close_connection = True; return self.say({"error": f"{file} isn't a PDF, a picture or a Markdown file."}, code=400)
         with open(f, "wb") as o:
             while left and (b := self.rfile.read(min(left, 1 << 20))): o.write(b); left -= len(b)
         if left: f.unlink(); return self.say({"error": "The file didn't come through whole. Try again."}, code=400)
+        if f.suffix.lower() not in (".pdf", ".md") and subprocess.run(["magick", str(f), "-resize", "8x8", "null:"], capture_output=True).returncode:
+            f.unlink(); return self.say({"error": f"This computer can't open {file}." + (" Save it as a JPEG or a PDF first." if f.suffix.lower() == ".heic" else "")}, code=400)
         self.say({"ok": True})
     def do_POST(self):
         r = self.rest(); size = int(self.headers.get("Content-Length") or 0); kind, _, name = urllib.parse.unquote(r or "").partition("/")
@@ -556,8 +558,8 @@ def serve(port="8321"):
             time.sleep(60)
     for f in (HOME / "in").glob("*"):      # what was handed in when this was switched off in the middle
         if time.time() - f.stat().st_mtime > 7 * 86400: shutil.rmtree(f); shutil.rmtree(kept(f.name), ignore_errors=True)      # never worked out, and it's handwriting nobody asked to keep
-        elif any(f.iterdir()): going(f.name, step="reading"); threading.Thread(target=hand_in, args=(f.name,), daemon=True).start()
-        else: f.rmdir()
+        elif (HOME / "ready" / f.name).is_file() and any(f.iterdir()): going(f.name, step="reading"); threading.Thread(target=hand_in, args=(f.name,), daemon=True).start()
+        elif not any(f.iterdir()): f.rmdir()
     threading.Thread(target=look, daemon=True).start()
     print(f"{len(todays(d, today()))} questions today. Open this on the iPad: {address(port)}", flush=True); (HOME / "on").write_text(f"{os.getpid()} {port}")
     server = http.server.ThreadingHTTPServer(("0.0.0.0", int(port)), Page); server.daemon_threads = True; server.serve_forever()
