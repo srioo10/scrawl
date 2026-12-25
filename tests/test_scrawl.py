@@ -84,7 +84,7 @@ def test_news_is_about_the_product_and_recent(monkeypatch):
 
 # ---------- notes ----------
 
-GOT = {"main": "Files have owners.", "sections": [{"heading": "Rights", "points": ["r is 4", "invented"]}], "added": ["Folders need x"], "commands": [{"command": "chmod -R 755 a", "does": "opens it"}, {"command": "chmod --banana a", "does": "?"}], "tools": [{"name": "chmod", "why": "rights"}, {"name": "frob", "why": "?"}], "code": [{"lang": "python", "code": "print(4+2", "shows": "x"}, {"lang": "bash", "code": "ls -l", "shows": "a list"}], "wrong": [{"wrote": "w is 3", "right": "2"}], "products": ["sudo"], "search": []}
+GOT = {"main": "Files have owners.", "sections": [{"heading": "Rights", "points": ["r is 4", "invented"]}], "added": ["Folders need x"], "commands": [{"command": "chmod -R 755 a", "does": "opens it", "look": "Look for `x`"}, {"command": "chmod --banana a", "does": "?"}], "tools": [{"name": "chmod", "why": "rights"}, {"name": "frob", "why": "?"}], "code": [{"lang": "python", "code": "print(4+2", "shows": "x"}, {"lang": "bash", "code": "ls -l", "shows": "a list"}], "wrong": [{"wrote": "w is 3", "right": "2"}], "products": ["sudo"], "search": [], "tags": ["files", "SUID", "7"], "next": [{"name": "ACLs", "why": "finer rights.", "search": "acl"}, {"name": "nonsense", "why": "?", "search": "?"}]}
 def fake(prompt, shape, image=None, not_by=None):
     p = shape["properties"]
     if "main" in p: return json.loads(json.dumps(GOT))
@@ -97,15 +97,15 @@ def fake(prompt, shape, image=None, not_by=None):
 
 @pytest.fixture
 def world(home, manuals, monkeypatch):
-    monkeypatch.setattr(scrawl, "ask", fake); monkeypatch.setattr(sources, "exploited", lambda *a: [{"date": DAY, "title": "CVE-1: hole", "about": "bad", "link": "https://nvd.nist.gov/vuln/detail/CVE-1", "kind": "being attacked right now"}]); monkeypatch.setattr(sources, "stories", lambda *a: [])
+    monkeypatch.setattr(scrawl, "ask", fake); monkeypatch.setattr(sources, "page", lambda n, s: "https://wiki.archlinux.org/title/ACL" if n == "ACLs" else None); monkeypatch.setattr(sources, "exploited", lambda *a: [{"date": DAY, "title": "CVE-1: hole", "about": "bad", "link": "https://nvd.nist.gov/vuln/detail/CVE-1", "kind": "being attacked right now"}]); monkeypatch.setattr(sources, "stories", lambda *a: [])
     r = home / "repo/content/weekly"; r.mkdir(parents=True); (r / "one.md").write_text("---\ntitle: \"Week: one\"\n---\n" + "rights of files " * 20); (r / "draft.md").write_text("---\ndraft: true\n---\n" + "x " * 99); (r / "_index.md").write_text("x " * 99); (r / "short.md").write_text("just a line")
     run = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=home / "repo", check=True, capture_output=True); run("init", "-q"); run("add", "-A"); run("commit", "-qm", "x"); return home
 
 
 def test_from_github_to_a_note(world):
     assert scrawl.pull() == 1 and scrawl.pull() == 0; f = world / "vault/scrawl/Week one/Week one.md"; t = f.read_text()
-    for x in ("Files have owners.", "- r is 4", "- Folders need x", "chmod -R 755 a    # opens it", "[chmod](https://gnu.org/chmod): rights", "```bash\nls -l\n```", "CVE-1", "You wrote: w is 3 → 2", "left out because", "chmod has no --banana"): assert x in t, x
-    assert "- invented" not in t.split("[!info]")[0] and "print(4+2" not in t and "frob" not in t and "made up" not in t
+    for x in ("Files have owners.", "- r is 4", "- Folders need x", "#files #suid\n\nFiles have owners.", "## Try one by one\n### opens it\n```bash\nchmod -R 755 a\n```\nLook for `x`", "- [ACLs](https://wiki.archlinux.org/title/ACL): finer rights\n", "**Tools:** [chmod](https://gnu.org/chmod)", "> ```bash\n> ls -l\n> ```", "CVE-1", "~~w is 3~~ → 2", "left out because", "chmod has no --banana"): assert x in t, x
+    assert "- invented" not in t.split("[!info]")[0] and "print(4+2" not in t and "frob" not in t and "made up" not in t and "nonsense" not in t
     d = scrawl.load(); assert [x["page"] for x in d["questions"]] == ["Rights"] and d["questions"][0]["due"] == str(datetime.date.today() + datetime.timedelta(days=1)) and scrawl.todays(d, scrawl.today()) == []
 
 
@@ -133,7 +133,7 @@ def test_an_upload_isnt_done_until_every_page_is_read(scan):
 def test_a_page_nobody_can_read_doesnt_hold_up_the_rest_forever(scan, monkeypatch):
     f, bad, asked = scan; bad.add(2); agents.tired["free models"] = time.monotonic() + 99
     for _ in range(6): assert scrawl.pull() == 0      # out of quota isn't a failed try
-    agents.tired.clear(); assert [scrawl.pull() for _ in range(5)] == [0, 0, 0, 1, 0] and "Not in here: page 2 of your notes" in f.read_text()
+    agents.tired.clear(); assert [scrawl.pull() for _ in range(5)] == [0, 0, 0, 1, 0] and "Page 2 of your notes" in f.read_text()
 
 
 def test_posts_keep_their_pictures(tmp_path):
@@ -182,3 +182,90 @@ def test_the_page_on_the_ipad(world):
     assert go(f"nope/answer/{i}", b"good")[0] == 404 and "answer" not in json.loads(go("secret/today")[1])[0]      # the answer isn't sent before you give yours
     got = json.loads(go(f"secret/answer/{i}", b"good")[1]); assert got["right"] and got["answer"] == "4" and got["own"] == "r is 4"
     go(f"secret/answer/{i}", b"\x89PNG bad"); assert scrawl.load()["questions"][0]["seen"] == 1 and json.loads(go("secret/today")[1])[0]["right"]; srv.shutdown()      # a second try doesn't count
+
+
+# ---------- the page: handing in, watching, reading ----------
+
+@pytest.fixture
+def desk(scan):
+    srv = scrawl.http.server.ThreadingHTTPServer(("127.0.0.1", 0), scrawl.Page); srv.daemon_threads = True; threading.Thread(target=srv.serve_forever, daemon=True).start(); scrawl.work.clear()
+    def go(path, body=None, **head):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{srv.server_port}/secret/{path}", data=body, headers=head), timeout=20) as r: got = r.read(); return r.status, json.loads(got) if "json" in r.headers["Content-Type"] else got
+        except urllib.error.HTTPError as e: return e.code, e.read()
+    def until(name, *steps):
+        for _ in range(200):
+            if scrawl.work.get(name, {}).get("step") in steps: return scrawl.work[name]
+            time.sleep(.05)
+        raise AssertionError(scrawl.work)
+    yield go, until, scan[1], scan[2], Path(scan[0]).parents[2] ; srv.shutdown()
+
+
+def pages(home): return next(Path(home).rglob("Scan.pdf")).read_bytes()
+
+
+def test_hand_in_a_scan_and_read_it(desk, home):
+    go, until, bad, asked, _ = desk; name = go("new", b'{"name": "My/../pages"}')[1]["name"]; assert "/" not in name and go("new", json.dumps({"name": name}).encode())[1]["name"] == name + " 2"
+    n = scrawl.urllib.parse.quote(name); assert go("in/" + n, pages(home), **{"X-Name": "..%2F..%2FScan.pdf"})[0] == 200 and go("read/" + n, b"{}")[0] == 200
+    assert until(name, "done", "failed")["step"] == "done"; x = go("note/" + n)[1]
+    assert len(x["pics"]) == 3 == len(x["texts"]) and all(t.startswith(f"page{i}") for i, t in enumerate(x["texts"], 1)) and "Files have owners." in x["short"] and x["questions"] == 1
+    assert go(f"pic/{n}/{scrawl.urllib.parse.quote(x['pics'][0])}")[1][:4] == b"\x89PNG" and not list((scrawl.HOME / "in" / name).glob("*")) and not list(scrawl.kept(name).glob("*.png"))
+    row = next(r for r in go("notes")[1]["notes"] if r["name"] == name); assert row["pages"] == 3 and row["short"] and row["work"] is None
+    assert [q["note"] for q in go(f"today?note={n}")[1]] == [name] and go("today")[1] == []      # right now if you ask for it, otherwise from tomorrow
+
+
+def test_pages_that_couldnt_be_read_are_the_only_ones_read_again(desk, home):
+    go, until, bad, asked, _ = desk; bad.add(2); go("new", b'{"name": "A"}'); go("in/A", pages(home), **{"X-Name": "Scan.pdf"}); go("read/A", b"{}"); w = until("A", "failed"); assert "1 of 3" in w["why"]
+    x = go("note/A")[1]; assert x["texts"][0].startswith("page1") and x["texts"][1] is None and x["short"] == ""; bad.clear(); asked.clear(); go("read/A", b"{}"); time.sleep(.1); until("A", "done"); assert set(asked) == {2}
+
+
+def test_what_the_page_wont_take(desk, home):
+    go, until, *_ = desk; go("new", b'{"name": "B"}')
+    assert go("in/B", b"x", **{"X-Name": "run.sh"})[0] == 400 and go("in/nope", b"x", **{"X-Name": "a.pdf"})[0] == 404 and go("in/..", b"x", **{"X-Name": "a.pdf"})[0] == 404 and go("new", b"not json")[0] == 400
+    for p in ("note/..", "note/../notes", "pic/B/..%2F..%2Fnotes.json", "pic/../notes.json", "note/nope"): assert go(p)[0] == 404, p
+    go("in/B", b"this isn't a pdf", **{"X-Name": "a.pdf"}); go("read/B", b"{}"); assert "Is it a PDF" in until("B", "failed")["why"]
+
+
+def test_an_open_page_hears_what_happens(desk):
+    go, *_ = desk; q = scrawl.queue.Queue(); scrawl.listeners.append(q); scrawl.going("C", step="reading", pages=4); scrawl.going("C", read=1); scrawl.listeners.remove(q); assert [json.loads(q.get())["read"] for _ in range(2)] == [0, 1]
+
+
+def test_a_note_from_the_first_version_is_shown_too(desk, home):
+    f = scrawl.out() / "Old"; (f / "pages").mkdir(parents=True); [(f / "pages" / f"Old 0{i}.png").write_bytes(b"\x89PNG") for i in (1, 2)]
+    (f / "Old.md").write_text("---\ntags: []\n---\n\n## first page\n\nrights of files and folders, again and again and again, r is 4, w is 2, x is 1, owner group others and more of it here so that it is a real page\n\n> [!quote]- Page 1, handwritten\n> ![[Old 01.png]]\n\nsecond page\n\n> [!quote]- Page 2, handwritten\n> ![[Old 02.png]]\n"); x = scrawl.shelf_note("Old"); assert x["texts"][0].startswith("## first page") and x["texts"][1:] == ["second page"] and x["old"] and not x["short"] and len(x["files"]) == 2
+    go, until, *_ = desk; was = (f / "Old.md").read_text(); go("read/Old", b"{}"); until("Old", "done"); assert (scrawl.HOME / "old/Old/Old.md").read_text() == was and (f / "Old.md").read_text().startswith("#files #suid\n\nFiles have owners.") and not (f / "Old 01.png").exists()
+    assert go("note/Old")[1]["texts"][1] == "second page"      # what was read stays, for the page
+
+
+def test_a_long_notebook_becomes_one_short_note_per_topic(world, monkeypatch):
+    units = [f"page {i} " + "rights of files " * 60 for i in range(1, 25)] + [""]; seen = []; plan = [{"title": "File/rights", "about": "who may do what.", "pages": [1, 2, 9, 99]}, {"title": "Big", "about": "the rest", "pages": list(range(3, 9)) + list(range(10, 23))}]
+    def ask(prompt, shape, image=None, not_by=None):
+        if "topics" in shape["properties"]: return {"main": "Everything is a file.", "topics": plan}
+        if "sections" in shape["properties"]: seen.append(prompt)
+        return fake(prompt, shape, image, not_by)
+    monkeypatch.setattr(scrawl, "ask", ask); front = scrawl.finish("Big", units, []); t = front.read_text(); f = front.parent
+    assert front.name == "Big.md" and t.startswith("Everything is a file.") and "- **[[scrawl/Big/File rights|File rights]]** #files #suid\n\t- [[scrawl/Big/File rights#opens it|opens it]]\n- **[[scrawl/Big/Big basics|Big basics]]**" in t and t.count("CVE-1:") == 1 and len(t.split()) < 60
+    assert "page 9 " in seen[0] + seen[1] and any("page 24 " in x and "page 22 " in x for x in seen)      # a page the agent forgot isn't lost
+    assert list(scrawl.shelf_note("Big")["topics"]) == ["File rights", "Big basics"] and {Path(x["file"]).name for x in scrawl.load()["questions"]} == {"File rights.md", "Big basics.md"}
+    (f / "Big basics.md").write_text("mine now"); plan[:] = [{"title": "Other", "about": "x", "pages": [1]}]; scrawl.finish("Big", units, []); assert sorted(x.name for x in f.glob("*.md")) == ["Big basics.md", "Big.md", "Other.md"]      # old topics go, except one you changed
+
+
+def test_a_note_stays_a_glance():
+    many = {**GOT, "sections": [{"heading": f"h{i}", "points": ["p"] * 9} for i in range(9)], "added": ["a"] * 9, "commands": [{"command": f"ls {i} | cat", "does": "lists."} for i in range(20)], "tools": [], "code": [], "news": [], "dropped": [], "next": []}
+    t = scrawl.note(many); assert t.count("\n- p") == 20 and t.count("```bash\nls ") == 8 and t.count("### lists\n") == 8 and t.count("\n- a") == 3 and t.startswith("#files") and scrawl.parts("a\n\nb") == ["a\n\nb"] and "\n\n".join(scrawl.parts("word " * 400 + "\n\n" + "more " * 400)) == "word " * 400 + "\n\n" + "more " * 400
+
+
+def test_claude_goes_first_and_gemini_gets_no_tools(monkeypatch, tmp_path):
+    monkeypatch.delenv("SCRAWL_AGENT", raising=False); monkeypatch.setattr(agents.shutil, "which", lambda n: "/x"); monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, agents.GEMINI + "\n", "")); assert agents.agents()[:2] == ["claude", "agy " + agents.GEMINI]
+    monkeypatch.undo(); lock = Path(agents.__file__).parent / "lock.py"; ask = lambda call, *a: subprocess.run([sys.executable, str(lock), *a], input=json.dumps(call), capture_output=True, text=True).stdout
+    assert "deny" in ask({"toolCall": {"name": "run_command", "args": {"CommandLine": "id"}}}, str(tmp_path / "p.png"))
+
+
+def test_a_topic_to_explore_is_a_real_page(monkeypatch):
+    said = {"archlinux": ["Systemd/Timers", "Systemd"], "wikipedia": ["Capability-based security", "Coffee"]}
+    monkeypatch.setattr(sources, "get", lambda url, days: json.dumps({"query": {"search": [{"title": t} for t in said["archlinux" if "archlinux" in url else "wikipedia"]]}})); assert sources.page("systemd timers", "systemd timers") == "https://wiki.archlinux.org/title/Systemd/Timers" and sources.page("tea", "green tea") is None
+    monkeypatch.setattr(sources, "get", lambda url, days: '{"error": {}}'); assert sources.page("systemd timers", "x") is None
+
+
+def test_the_agent_gets_manual_pages_your_style_and_your_own_notes(world, manuals, monkeypatch):
+    seen = []; monkeypatch.setattr(scrawl, "ask", lambda p, shape, *a, **k: (seen.append(p), fake(p, shape, *a, **k))[1]); scrawl.remember("  more commands,\nfewer words "); scrawl.remember("more commands, fewer words"); scrawl.digest("then use chmod to change it, the way it is on this and that"); assert "Change permissions." in seen[0] and seen[0].count("- more commands, fewer words\n") == 1 and "Scheduled jobs" in seen[0] and seen[0].endswith("this and that")

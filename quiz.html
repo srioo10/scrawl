@@ -4,9 +4,9 @@
 *{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;overflow:hidden;touch-action:none;overscroll-behavior:none}
 body{background:radial-gradient(120% 90% at 22% 0,#7a4326 0,#4a2816 38%,var(--desk) 78%);color:var(--paper);font:500 18px/1.45 ui-rounded,-apple-system,"SF Pro Rounded",system-ui,sans-serif;display:grid;grid-template-rows:auto 1fr auto;padding:max(18px,env(safe-area-inset-top)) clamp(16px,4vw,48px) max(18px,env(safe-area-inset-bottom));gap:16px}
-header{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:44px}
+header{display:flex;align-items:center;gap:20px;min-height:44px}#home{flex:none;width:46px;height:46px;border-radius:50%;background:#fdfbee24;color:var(--paper);text-decoration:none;display:grid;place-content:center;font:600 32px/1 system-ui;padding-bottom:5px}
 h1{font:600 clamp(22px,3.1vw,36px)/1.18 "New York",ui-serif,Georgia,serif;margin:0;text-wrap:balance;max-width:26em}
-#tabs{display:flex;gap:6px;flex:none}
+#tabs{margin-left:auto;display:flex;gap:6px;flex:none}
 #tabs i{width:13px;height:34px;border-radius:3px;background:#fdfbee33;transition:.5s cubic-bezier(.2,1.4,.4,1)}
 #tabs .now{background:var(--paper);height:44px}#tabs .right{background:#ffc64a}#tabs .wrong{background:var(--red)}
 #stage{position:relative;perspective:2200px;min-height:0}
@@ -30,7 +30,7 @@ button{font-family:inherit;font-size:18px;font-weight:600;line-height:1;white-sp
 @media(max-width:700px){.back{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}#own{order:2;border:0;border-top:1px solid #17140f22}#mark{padding:20px}header{align-items:flex-start}#from{display:none}button{padding:0 20px}#hint{font-size:16px}}
 @media(prefers-reduced-motion:reduce){*,#sheet{transition-duration:.01s!important;animation-duration:.01s!important}}
 </style>
-<header><h1 id="q" aria-live="polite">Getting your questions</h1><div id="tabs" aria-hidden="true"></div></header>
+<header><a id="home" href="./" aria-label="Back to your notes">‹</a><h1 id="q" aria-live="polite">Getting your questions</h1><div id="tabs" aria-hidden="true"></div></header>
 <main id="stage"><div class="under b"></div><div class="under a"></div><div id="sheet"><div class="side" id="front"><canvas id="c" aria-label="Write your answer here"></canvas><textarea id="typed" hidden aria-label="Type your answer here" placeholder="Type your answer" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><div id="hint">Write your answer anywhere on the page</div></div>
 <div class="side back"><div id="own"></div><div id="mark"><div id="verdict"></div><p id="why"></p><p class="key" id="key"></p><p id="when"></p></div></div></div></main>
 <footer><span id="from"></span><button id="kind">Type instead</button><button id="undo">Undo</button><button id="clear">Clear</button><button id="go">Check it</button></footer>
@@ -50,12 +50,12 @@ function keys(){const empty=typing?!$('typed').value.trim():!strokes.length;$('u
 $('kind').onclick=()=>{typing=!typing;$('typed').hidden=!typing;$('kind').textContent=typing?'Write instead':'Type instead';$('hint').style.opacity=typing||strokes.length?0:1;if(typing)$('typed').focus();keys()};$('typed').oninput=keys
 $('undo').onclick=()=>{strokes.pop();draw();keys()};$('clear').onclick=()=>{strokes=[];draw();keys()}
 function tabs(){$('tabs').innerHTML=list.map((q,i)=>`<i class="${q.done?(q.right?'right':'wrong'):i==at?'now':''}"></i>`).join('')}
-function show(){while(list[at]?.done)at++;tabs();strokes=[];$('typed').value='';draw();const q=list[at];if(!q){$('typed').hidden=true;const r=list.filter(q=>q.right).length;$('q').textContent=list.length?`${r} of ${list.length} today. ${r==list.length?'See you tomorrow.':'The rest come back tomorrow.'}`:'Nothing to ask today. New notes get their questions the day after.';$('from').textContent='';$('hint').textContent='';document.querySelector('footer').style.visibility='hidden';return}
+function show(){while(list[at]?.done)at++;tabs();strokes=[];$('typed').value='';draw();const q=list[at];if(!q){$('typed').hidden=true;const r=list.filter(q=>q.right).length;$('q').textContent=list.length?`${r} of ${list.length} right. ${r==list.length?'See you tomorrow.':'The rest come back tomorrow.'}`:'Nothing to ask today. New notes get their questions the day after.';$('from').textContent='';$('hint').textContent='';document.querySelector('footer').style.visibility='hidden';return}
 rich($('q'),q.question);$('from').textContent=`from your ${q.note} notes`;$('hint').style.opacity=typing?0:1;keys()}
 function png(){const o=document.createElement('canvas');let a=1e9,b=1e9,m=0,n=0;strokes.flat().forEach(([p,q])=>{a=Math.min(a,p);b=Math.min(b,q);m=Math.max(m,p);n=Math.max(n,q)});a-=24;b-=24;const w=m-a+24,h=n-b+24,k=Math.min(2,1500/Math.max(w,h));o.width=w*k;o.height=h*k;const z=o.getContext('2d');z.fillStyle='#fff';z.fillRect(0,0,o.width,o.height);const d=c.width/$('stage').clientWidth;z.drawImage(c,a*d,b*d,w*d,h*d,0,0,o.width,o.height);return new Promise(r=>o.toBlob(r,'image/png'))}
 $('go').onclick=async()=>{const q=list[at];if(flipped){sheet.classList.add('away');await wait(480);sheet.classList.remove('flip','away');sheet.classList.add('in');flipped=false;at++;show();sheet.offsetWidth;requestAnimationFrame(()=>sheet.classList.remove('in'));return}
 busy=true;document.body.classList.add('busy');keys();let r;try{r=await(await fetch('answer/'+q.id,{method:'POST',body:typing?$('typed').value:await png()})).json()}catch{r={error:"The laptop didn't answer. Is it awake and on the same Wi-Fi?"}}
 busy=false;document.body.classList.remove('busy');if(r.error){$('hint').textContent=r.error;$('hint').style.opacity=1;keys();return}
 q.done=true;q.right=r.right;{const h=document.createElement('h2'),u=document.createElement('ul');h.textContent=r.heading;for(const p of r.own.split('\n')){const l=document.createElement('li');rich(l,p);u.append(l)}$('own').replaceChildren(h,u)}$('own').scrollTop=0;$('verdict').textContent=r.right?'Yes.':'Not yet.';rich($('why'),r.why);rich($('key'),r.answer);$('when').textContent='Comes back '+new Date(r.due+'T12:00').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})+'.';flipped=true;sheet.classList.add('flip');tabs();keys()}
-new ResizeObserver(fit).observe($('stage'));fetch('today').then(r=>r.json()).then(l=>{list=l;show()}).catch(()=>$('q').textContent="The laptop didn't answer. Is it awake?")
+new ResizeObserver(fit).observe($('stage'));fetch('today'+location.search).then(r=>r.json()).then(l=>{list=l;show()}).catch(()=>$('q').textContent="The laptop didn't answer. Is it awake?")
 </script>

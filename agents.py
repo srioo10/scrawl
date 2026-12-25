@@ -1,5 +1,5 @@
 """Asks any AI agent that runs in a terminal, and only accepts an answer in the right shape."""
-import base64, json, os, queue, random, re, shlex, shutil, signal, subprocess, tempfile, threading, time
+import base64, json, os, queue, random, re, shlex, shutil, signal, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
 EYES = Path.home() / ".cache/scrawl/eyes.json"      # which agents can really see a picture
@@ -8,8 +8,10 @@ PATIENCE = (40, 18)                                  # seconds before the next a
 tired = {}                                           # groups of agents that are out of quota, and until when
 here = threading.local()                             # what belongs to one question only
 class Tired(OSError): pass
+LIMIT = r"[^\n]*(?:usage limit|hit your limit|quota|rate.?limit|resource.?exhausted|out of credits)[^\n]*"
 def out_of_quota(): return any(t > time.monotonic() for t in tired.values())
 def group(agent): return "free models" if agent.startswith("opencode opencode/") else agent
+GEMINI = "gemini-4-hydrogen-medium"                  # the one agy uses here, if your account has it
 slow = set()                                         # agents that got stuck in this run, they go last from then on
 last = None                                          # the agent that gave the last answer
 
@@ -29,15 +31,24 @@ You answer one question from the message alone. You have no tools, no files and 
 
 def agents():
     """The ones to try, in order. SCRAWL_AGENT is a list with ; between them:
-       claude | claude MODEL | opencode (any free model) | opencode MODEL | any other command, with {prompt} and {image} where they go"""
-    want = [a.strip() for a in os.environ.get("SCRAWL_AGENT", "").split(";") if a.strip()] or [a for a in ("opencode", "claude") if shutil.which(a)]
+       claude | claude MODEL | agy (Gemini, through Antigravity) | agy MODEL | opencode (any free model) | opencode MODEL | any other command, with {prompt} and {image} where they go"""
+    want = [a.strip() for a in os.environ.get("SCRAWL_AGENT", "").split(";") if a.strip()] or [a for a in ("claude", "agy", "opencode") if shutil.which(a)]
     out = []
     for a in want:
+        if a == "agy":
+            try: a += " " + GEMINI if GEMINI in subprocess.run(["agy", "models"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL).stdout.split() else ""
+            except (OSError, subprocess.TimeoutExpired): pass
         if a != "opencode": out.append(a); continue
         free = [m.strip() for m in subprocess.run(["opencode", "models"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL).stdout.split() if m.endswith("-free")]
         out += ["opencode " + m for m in sorted(free, key=lambda m: next((i for i, g in enumerate(GOOD) if g in m), 9))]
     if not out: raise SystemExit("No AI agent found. Install opencode (it has free models), or set SCRAWL_AGENT to a command with {prompt} in it.")
     return out
+
+
+def agy(d, model, prompt, pic=None):
+    """The command for Antigravity. It has no switch for "no tools", so lock.py says no to each one, except for looking at the picture."""
+    (Path(d) / ".agents").mkdir(); (Path(d) / ".agents/hooks.json").write_text(json.dumps({"scrawl": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": shlex.join([sys.executable, str(Path(__file__).with_name("lock.py")), *([str(pic)] if pic else [])]), "timeout": 20}]}]}}))
+    return ["agy", *(["--model", model] if model else []), "--no-server", "--sandbox", "--disable-slash-commands", "--output-format", "stream-json", "-p=" + (f"The picture is {pic}. Look at it first.\n\n" if pic else "") + prompt]
 
 
 def call(cmd, folder, limit, text=None):
@@ -49,12 +60,12 @@ def call(cmd, folder, limit, text=None):
             if time.monotonic() > end or stop and stop.is_set(): os.killpg(p.pid, signal.SIGKILL); p.wait(); raise subprocess.TimeoutExpired(cmd[0], limit)
             time.sleep(.03)
         out.seek(0); err.seek(0); said = out.read()
-        if p.returncode and (m := re.search(r"[^\n]*usage limit[^\n]*", said[-3000:] + "\n" + err.read()[-3000:], re.I)): raise Tired(m.group().strip()[:150])
+        if p.returncode and (m := re.search(LIMIT, said[-3000:] + "\n" + err.read()[-3000:], re.I)): raise Tired(m.group().strip()[:150])
         return said
 
 
 def run(agent, prompt, image=None, limit=150):
-    """What the agent said. It works in an empty folder, and claude and opencode get no tools at all."""
+    """What the agent said. It works in an empty folder, and claude, agy and opencode get no tools."""
     name, _, model = agent.partition(" ")
     with tempfile.TemporaryDirectory() as d:
         pic = Path(d) / "page.png"
@@ -63,7 +74,13 @@ def run(agent, prompt, image=None, limit=150):
             content = ([{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(image).decode()}}] if image else []) + [{"type": "text", "text": prompt}]
             cmd = ["claude", "-p", "--model", model or "sonnet", "--tools", "", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
             said = call(cmd, d, limit, json.dumps({"type": "user", "message": {"role": "user", "content": content}}))
-            return next((r.get("result") or "" for r in map(json.loads, filter(None, said.splitlines())) if r.get("type") == "result"), "")
+            r = next((r for r in map(json.loads, filter(None, said.splitlines())) if r.get("type") == "result"), {}); why = str(r.get("result") or "")
+            if r.get("is_error"): raise (Tired if re.search(LIMIT, why, re.I) else OSError)(why[:200] or "error")
+            return why
+        if name == "agy" and "{prompt}" not in agent:
+            r = next((r["result"] for r in map(json.loads, (l for l in call(agy(d, model, prompt, pic if image else None), d, limit).splitlines() if l.startswith("{"))) if r.get("event") == "result"), {}); why = str(r.get("error") or r.get("status") or "no answer")[:200]
+            if r.get("status") != "SUCCESS": raise (Tired if re.search(LIMIT, why, re.I) else OSError)(why)
+            return r.get("response") or ""
         if name == "opencode" and "{prompt}" not in agent: (Path(d) / ".opencode/agents").mkdir(parents=True); (Path(d) / ".opencode/agents/alone.md").write_text(ALONE); cmd = ["opencode", "run", "-m", model, "--agent", "alone", prompt, *(["-f", str(pic)] if image else [])]
         elif "{prompt}" not in agent or image and "{image}" not in agent: return ""
         else: cmd = [w.replace("{prompt}", prompt).replace("{image}", str(pic) if image else "") for w in shlex.split(agent)]

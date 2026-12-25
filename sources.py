@@ -51,6 +51,28 @@ def about(name):
     link = re.search(r"More information: <([^>]+)>", t); return (link[1] if link else f"https://tldr.sh", re.search(r"^> (.+)$", t, re.M)[1])
 
 
+def page(name, search):
+    """The page about a topic in the Arch Wiki or Wikipedia, so that a topic to explore is a real one. None if neither has it."""
+    stem = lambda t: {w[:5] for w in re.findall(r"[a-z0-9]{3,}", t.lower())} - {"linux", "file", "files", "syste"}
+    for base, api in (("https://wiki.archlinux.org/title/", "https://wiki.archlinux.org/api.php"), ("https://en.wikipedia.org/wiki/", "https://en.wikipedia.org/w/api.php")):
+        for q in dict.fromkeys((search, name)):
+            url = f"{api}?" + urllib.parse.urlencode({"action": "query", "list": "search", "format": "json", "srlimit": 4, "srsearch": q}); raw = get(url, 30)
+            try: titles = [x["title"] for x in json.loads(raw or "{}")["query"]["search"]]
+            except (ValueError, KeyError, TypeError): (CACHE / re.sub(r"\W+", "_", url)[-150:]).unlink(missing_ok=True); continue
+            for t in titles:
+                if t.isascii() and "(disambiguation)" not in t and stem(t) and (stem(t) <= stem(name + " " + search) or stem(name) and stem(name) <= stem(t)): return base + urllib.parse.quote(t.replace(" ", "_"), safe="/:()")
+    return None
+
+
+def pages(text, most=12):
+    """What the reviewed tldr pages say about the commands in these notes, the most used first. The agent leans on this and not on its memory."""
+    found = {}
+    for w in re.findall(r"(?<![\w/.-])[a-z][a-z0-9_+-]{1,20}(?![\w/])", text): found[w] = found.get(w, 0) + 1
+    known = sorted((w for w in found if w not in PLAIN and tldr(w)), key=lambda w: -found[w])[:most]
+    return "\n\n".join(re.sub(r"\n{2,}", "\n", tldr(w))[:700] for w in known)
+PLAIN = set("as at if in is it on or to by do for from that the then this with time test make more look open run set write yes no wait command print link note path process service image input just list mark new only pass pick put screen see show size start step stop tag than true false uses view word".split())      # words that are also programs
+
+
 def check(line):
     """None if every program in this line exists and every option is in its manual, else what's off. Nothing is run."""
     try: words = list(_split(line))
