@@ -1,25 +1,60 @@
 # scrawl
 
-**Notes that fight back.** You write by hand on the iPad. scrawl turns the pages into Obsidian notes you can search, then asks you five questions a day about them, and you answer with the Pencil.
+I put my study notes on my GitHub page, handwritten or typed. scrawl turns them into the digital notes I'd have made if I had the whole evening, and asks me about them the next day.
 
 ```
-$ ./scrawl.py read ~/Desktop/ipadss/Linux.pdf
-$ ./scrawl.py serve
-5 questions today. Open this on the iPad: http://192.168.1.20:8321/.../
+$ ./scrawl.py pull
+linux-permissions:
+  page 1 of 6 read
+  ...
+  12 commands, 5 tools, 2 in the news, 0 left out. Questions tomorrow.
 ```
 
-## What you get
+## What's in a note
 
-- **One note per notebook.** Commands become code blocks, tables stay tables, red boxes become callouts. Your handwritten page sits folded under each part.
-- **Clean flowcharts from rough ones.** Boxes and arrows become a flowchart, dead ends you crossed out stay in as "no: ...". Anything with a question mark becomes a to-do.
-- **Links to what you already know.** Under every page come the sections of your other notes that go deeper, like the one where you used the same command.
-- **A list of what's worth checking.** Things on your pages that look wrong, like `r-w = 6`. A second model checks the first one's claims, but it can still be wrong.
-- **Five questions a day.** After you answer, the sheet flips over and shows your own page next to the mark. Right answers come back after 1, 3, 7, 16, 35 and 80 days. Wrong ones come back tomorrow.
+- **The main idea** in two sentences, then your notes, condensed.
+- **What was missing:** the facts you'd have looked up yourself.
+- **Commands and tools** for the topic, plus short code to look back at.
+- **News:** holes in that software that attackers use right now, and good articles, with dates and links.
+- **Your mistakes**, like `r-w = 6`, with the right answer.
+- **Links to your other notes** about the same thing.
+
+## Then it asks you
+
+Five questions a day, from the day after. Answer with a pencil on the iPad, by typing, or in the terminal. What you get wrong is marked "Come back to this" in the note itself, listed in one place, and asked again tomorrow. What you get right comes back later and later, up to 80 days.
+
+## How it stays accurate
+
+- **Commands** are only kept if the program exists and every option is in its manual or in [tldr](https://github.com/tldr-pages/tldr). Nothing is run.
+- **News** comes from [CISA's list](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) and Hacker News. The AI can only pick from what's there.
+- **A second AI checks** every line the first one wrote. What it can't confirm is left out, and the note says what that was.
+
+It can still be wrong, so look twice before an exam.
+
+## Any AI agent works
+
+You don't need to pay for one. With [opencode](https://opencode.ai) it uses its free models. If one gets stuck or answers nonsense, the next one takes over. Before a model may read handwriting it has to pass a small eye test, because some say they can see and make it up.
+
+```
+export SCRAWL_AGENT="opencode; claude"                    # tried in this order
+export SCRAWL_AGENT="some-agent --ask {prompt} {image}"   # any other command
+```
+
+I've tested opencode's free models and Claude Code. Six handwritten pages took about a minute with Claude and up to 7 minutes with the free ones.
+
+## Use it
+
+```
+./scrawl.py setup https://github.com/you/you.github.io ~/my-obsidian-vault
+./scrawl.py serve
+```
+
+`serve` shows the address to open on the iPad, and looks for new notes every half hour. From the iPad, upload a PDF, a picture or a Markdown file to the repo on github.com and that's it. `pull` looks right now, `add FILE` takes a file from the computer, `ask` puts the questions in the terminal.
+
+It needs Python 3.10, git, ImageMagick, `pdftoppm` and `pdftotext`.
 
 ## Good to know
 
-- Pages and answers are sent to Claude to be read, through your own Claude Code. Nothing else leaves the laptop.
-- The iPad has to be on the same Wi-Fi. Anyone with the full link can open the questions, so don't share it.
-- It reads the files you name, and while it's serving, every PDF or picture you put in `~/Desktop/ipadss/scrawl`. Nothing else.
-- If you change a note yourself, it never writes over it.
-- Needs Python 3.10, `pdftoppm` and Claude Code.
+- Your notes go to the AI you chose, and the topic's name goes to Hacker News search. Notes on a GitHub page are public anyway.
+- If you change a note yourself, it never writes over it. It only adds or removes the "Come back to this" line.
+- Anyone on your Wi-Fi with the full link can open the questions, so don't share it.

@@ -17,7 +17,8 @@ h1{font:600 clamp(22px,3.1vw,36px)/1.18 "New York",ui-serif,Georgia,serif;margin
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 #hint{position:absolute;inset:auto 0 26px;text-align:center;color:#17140f8c;transition:.3s;pointer-events:none}
 .back{transform:rotateY(180deg);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.92fr)}
-#own{overflow:auto;touch-action:pan-y;border-right:1px solid #17140f22;background:#fff}#own img{width:100%;display:block}
+#own{overflow:auto;touch-action:pan-y;border-right:1px solid #17140f22;background:#fff}#own{padding:clamp(20px,3vw,42px)}#own h2{font:600 clamp(20px,2.2vw,28px)/1.2 "New York",ui-serif,Georgia,serif;margin:0 0 14px}#own ul{margin:0;padding-left:1.1em;display:grid;gap:10px}#own code{background:#17140f14}
+#typed{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:6px;resize:none;background:none;color:var(--ink);padding:clamp(24px,5vw,64px);font:500 clamp(22px,2.6vw,32px)/1.4 ui-monospace,"SF Mono",Menlo,monospace;-webkit-user-select:text;user-select:text}#typed::placeholder{color:#17140f8c}#typed:focus-visible{outline:3px solid var(--red);outline-offset:-3px}[hidden]{display:none!important}
 #mark{padding:clamp(20px,3.4vw,48px);display:flex;flex-direction:column;gap:16px;overflow:auto;touch-action:pan-y}
 #verdict{font:600 clamp(38px,6vw,76px)/.95 "New York",ui-serif,Georgia,serif;color:var(--red);transform-origin:0 50%}
 .flip #verdict{animation:stamp .5s .85s cubic-bezier(.2,1.5,.4,1) both}@keyframes stamp{from{opacity:0;transform:scale(2) rotate(-9deg)}to{opacity:1;transform:rotate(-2deg)}}
@@ -30,11 +31,11 @@ button{font-family:inherit;font-size:18px;font-weight:600;line-height:1;white-sp
 @media(prefers-reduced-motion:reduce){*,#sheet{transition-duration:.01s!important;animation-duration:.01s!important}}
 </style>
 <header><h1 id="q" aria-live="polite">Getting your questions</h1><div id="tabs" aria-hidden="true"></div></header>
-<main id="stage"><div class="under b"></div><div class="under a"></div><div id="sheet"><div class="side" id="front"><canvas id="c" aria-label="Write your answer here"></canvas><div id="hint">Write your answer anywhere on the page</div></div>
-<div class="side back"><div id="own"><img id="img" alt="Your handwritten page"></div><div id="mark"><div id="verdict"></div><p id="why"></p><p class="key" id="key"></p><p id="when"></p></div></div></div></main>
-<footer><span id="from"></span><button id="undo">Undo</button><button id="clear">Clear</button><button id="go">Check it</button></footer>
+<main id="stage"><div class="under b"></div><div class="under a"></div><div id="sheet"><div class="side" id="front"><canvas id="c" aria-label="Write your answer here"></canvas><textarea id="typed" hidden aria-label="Type your answer here" placeholder="Type your answer" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea><div id="hint">Write your answer anywhere on the page</div></div>
+<div class="side back"><div id="own"></div><div id="mark"><div id="verdict"></div><p id="why"></p><p class="key" id="key"></p><p id="when"></p></div></div></div></main>
+<footer><span id="from"></span><button id="kind">Type instead</button><button id="undo">Undo</button><button id="clear">Clear</button><button id="go">Check it</button></footer>
 <script>
-const $=i=>document.getElementById(i),c=$('c'),x=c.getContext('2d'),sheet=$('sheet');let list=[],at=0,strokes=[],cur=null,pencil=false,flipped=false,busy=false
+const $=i=>document.getElementById(i),c=$('c'),x=c.getContext('2d'),sheet=$('sheet');let list=[],at=0,strokes=[],cur=null,pencil=false,flipped=false,busy=false,typing=false
 const rich=(e,t)=>{e.replaceChildren(...t.split(/`([^`]+)`/).map((v,i)=>{if(i%2){const c=document.createElement('code');c.textContent=v;return c}return v}))}
 const wait=t=>new Promise(r=>setTimeout(r,t))
 function fit(){const r=$('stage').getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);c.width=r.width*d;c.height=r.height*d;x.setTransform(d,0,0,d,0,0);draw()}
@@ -45,15 +46,16 @@ const pt=e=>{const r=$('stage').getBoundingClientRect();return[e.clientX-r.left,
 c.onpointerdown=e=>{if(flipped||busy||cur)return;if(e.pointerType=='pen')pencil=true;else if(pencil)return;c.setPointerCapture(e.pointerId);cur=[pt(e)];cur.id=e.pointerId;strokes.push(cur);$('hint').style.opacity=0;ink(cur,0);keys()}
 c.onpointermove=e=>{if(!cur||e.pointerId!=cur.id)return;const n=cur.length;for(const v of e.getCoalescedEvents?.()||[e])cur.push(pt(v));if(cur.length==n)cur.push(pt(e));ink(cur,n)}
 c.onpointerup=c.onpointercancel=e=>{if(cur&&e.pointerId==cur.id)cur=null}
-function keys(){$('undo').disabled=$('clear').disabled=!strokes.length||flipped||busy;$('undo').hidden=$('clear').hidden=flipped||at>=list.length;$('go').disabled=busy||(!flipped&&!strokes.length);$('go').textContent=busy?'Reading it':flipped?(list.slice(at+1).some(q=>!q.done)?'Next one':'Finish'):'Check it'}
+function keys(){const empty=typing?!$('typed').value.trim():!strokes.length;$('undo').disabled=$('clear').disabled=!strokes.length||flipped||busy;$('undo').hidden=$('clear').hidden=typing||flipped||at>=list.length;$('kind').hidden=flipped||at>=list.length;$('kind').disabled=$('typed').disabled=busy;$('go').disabled=busy||(!flipped&&empty);$('go').textContent=busy?'Reading it':flipped?(list.slice(at+1).some(q=>!q.done)?'Next one':'Finish'):'Check it'}
+$('kind').onclick=()=>{typing=!typing;$('typed').hidden=!typing;$('kind').textContent=typing?'Write instead':'Type instead';$('hint').style.opacity=typing||strokes.length?0:1;if(typing)$('typed').focus();keys()};$('typed').oninput=keys
 $('undo').onclick=()=>{strokes.pop();draw();keys()};$('clear').onclick=()=>{strokes=[];draw();keys()}
 function tabs(){$('tabs').innerHTML=list.map((q,i)=>`<i class="${q.done?(q.right?'right':'wrong'):i==at?'now':''}"></i>`).join('')}
-function show(){while(list[at]?.done)at++;tabs();strokes=[];draw();const q=list[at];if(!q){const r=list.filter(q=>q.right).length;$('q').textContent=list.length?`${r} of ${list.length} today. ${r==list.length?'See you tomorrow.':'The rest come back tomorrow.'}`:'Nothing to ask yet. Read some notes in first.';$('from').textContent='';$('hint').textContent='';document.querySelector('footer').style.visibility='hidden';return}
-rich($('q'),q.question);$('from').textContent=`from your ${q.note} notes`;$('hint').style.opacity=1;keys()}
+function show(){while(list[at]?.done)at++;tabs();strokes=[];$('typed').value='';draw();const q=list[at];if(!q){$('typed').hidden=true;const r=list.filter(q=>q.right).length;$('q').textContent=list.length?`${r} of ${list.length} today. ${r==list.length?'See you tomorrow.':'The rest come back tomorrow.'}`:'Nothing to ask today. New notes get their questions the day after.';$('from').textContent='';$('hint').textContent='';document.querySelector('footer').style.visibility='hidden';return}
+rich($('q'),q.question);$('from').textContent=`from your ${q.note} notes`;$('hint').style.opacity=typing?0:1;keys()}
 function png(){const o=document.createElement('canvas');let a=1e9,b=1e9,m=0,n=0;strokes.flat().forEach(([p,q])=>{a=Math.min(a,p);b=Math.min(b,q);m=Math.max(m,p);n=Math.max(n,q)});a-=24;b-=24;const w=m-a+24,h=n-b+24,k=Math.min(2,1500/Math.max(w,h));o.width=w*k;o.height=h*k;const z=o.getContext('2d');z.fillStyle='#fff';z.fillRect(0,0,o.width,o.height);const d=c.width/$('stage').clientWidth;z.drawImage(c,a*d,b*d,w*d,h*d,0,0,o.width,o.height);return new Promise(r=>o.toBlob(r,'image/png'))}
 $('go').onclick=async()=>{const q=list[at];if(flipped){sheet.classList.add('away');await wait(480);sheet.classList.remove('flip','away');sheet.classList.add('in');flipped=false;at++;show();sheet.offsetWidth;requestAnimationFrame(()=>sheet.classList.remove('in'));return}
-busy=true;document.body.classList.add('busy');keys();let r;try{r=await(await fetch('answer/'+q.id,{method:'POST',body:await png()})).json()}catch{r={error:"The laptop didn't answer. Is it awake and on the same Wi-Fi?"}}
+busy=true;document.body.classList.add('busy');keys();let r;try{r=await(await fetch('answer/'+q.id,{method:'POST',body:typing?$('typed').value:await png()})).json()}catch{r={error:"The laptop didn't answer. Is it awake and on the same Wi-Fi?"}}
 busy=false;document.body.classList.remove('busy');if(r.error){$('hint').textContent=r.error;$('hint').style.opacity=1;keys();return}
-q.done=true;q.right=r.right;$('img').src='page/'+q.id;$('own').scrollTop=0;$('verdict').textContent=r.right?'Yes.':'Not yet.';rich($('why'),r.why);rich($('key'),r.answer);$('when').textContent='Comes back '+new Date(r.due+'T12:00').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})+'.';flipped=true;sheet.classList.add('flip');tabs();keys()}
+q.done=true;q.right=r.right;{const h=document.createElement('h2'),u=document.createElement('ul');h.textContent=r.heading;for(const p of r.own.split('\n')){const l=document.createElement('li');rich(l,p);u.append(l)}$('own').replaceChildren(h,u)}$('own').scrollTop=0;$('verdict').textContent=r.right?'Yes.':'Not yet.';rich($('why'),r.why);rich($('key'),r.answer);$('when').textContent='Comes back '+new Date(r.due+'T12:00').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})+'.';flipped=true;sheet.classList.add('flip');tabs();keys()}
 new ResizeObserver(fit).observe($('stage'));fetch('today').then(r=>r.json()).then(l=>{list=l;show()}).catch(()=>$('q').textContent="The laptop didn't answer. Is it awake?")
 </script>
