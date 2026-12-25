@@ -9,25 +9,26 @@ BUILTIN = {"cd", "export", "alias", "unalias", "source", "umask", "jobs", "fg", 
 TURN = collections.defaultdict(threading.Lock)      # every site is asked one thing at a time
 def fetch(url):
     """What a site answers. When it says we ask too much, we wait as long as it wants and try again, because a refusal isn't an answer."""
-    with TURN[urllib.parse.urlsplit(url).netloc]:
-        for i in range(4):
-            try:
-                with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; reads documentation pages)"}), timeout=20) as r: return r.read().decode(errors="replace")
-            except urllib.error.HTTPError as e:
-                if e.code not in (429, 503) or i == 3: raise
-                wait = e.headers.get("Retry-After") or ""; time.sleep(min(int(wait) + 1 if wait.isdigit() else 5 * 2 ** i, 65))
+    for i in range(4):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; reads documentation pages)", **({"Accept": "text/markdown"} if url.endswith("#text") else {})}), timeout=20) as r: return r.read().decode(errors="replace")
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503) or i == 3: raise
+            wait = e.headers.get("Retry-After") or ""; time.sleep(min(int(wait) + 1 if wait.isdigit() else 5 * 2 ** i, 65))
 
 
 def get(url, days):
     """A page, from the cache if it's fresh enough. None if it isn't there."""
-    f = CACHE / re.sub(r"\W+", "_", url)[-150:]
-    if f.is_file() and time.time() - f.stat().st_mtime < days * 86400: return f.read_text() or None
-    try: text = fetch(url)
-    except urllib.error.HTTPError as e:
-        if e.code != 404: return f.read_text() if f.is_file() else None
-        text = ""
-    except OSError: return f.read_text() if f.is_file() else None
-    f.parent.mkdir(parents=True, exist_ok=True); f.write_text(text); return text or None
+    f = CACHE / re.sub(r"\W+", "_", url)[-150:]; fresh = lambda: f.is_file() and time.time() - f.stat().st_mtime < days * 86400
+    if fresh(): return f.read_text() or None
+    with TURN[urllib.parse.urlsplit(url).netloc]:
+        if fresh(): return f.read_text() or None      # somebody else just got it
+        try: text = fetch(url)
+        except urllib.error.HTTPError as e:
+            if e.code != 404: return f.read_text() if f.is_file() else None
+            text = ""
+        except OSError: return f.read_text() if f.is_file() else None
+        f.parent.mkdir(parents=True, exist_ok=True); f.write_text(text); return text or None
 
 
 # ---------- commands ----------
@@ -55,10 +56,11 @@ def tldr(name, *systems):
 def man(name): p = subprocess.run(["man", "-P", "cat", name], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, env={"PATH": "/usr/bin:/bin", "MANWIDTH": "200", "LC_ALL": "C.UTF-8"}); return re.sub(r"\u2010\n\s*", "", re.sub(r".\x08", "", p.stdout)) if p.returncode == 0 else ""
 
 
-def about(name):
-    """(official page, one line about it) of a tool that tldr knows."""
+def about(name, windows=False):
+    """(official page, one line about it) of a tool that a manual knows."""
+    if windows and (got := cmdlet(name) if re.fullmatch(r"[A-Za-z]+-\w+", name) else program(name.lower().removesuffix(".exe")) if re.fullmatch(r"[\w.]+", name) else None): return got[0], ""
     t = tldr(name.lower().replace(" ", "-"))
-    if not t: got = cmdlet(name) if re.fullmatch(r"[A-Za-z]+-\w+", name) else program(name.lower().removesuffix(".exe")) if re.fullmatch(r"[\w.]+", name) else None; return (got[0], "") if got else None
+    if not t: return None if windows else about(name, True)
     link = re.search(r"More information: <([^>]+)>", t); return (link[1] if link else f"https://manned.org/{name}", re.search(r"^> (.+)$", t, re.M)[1])
 
 
@@ -90,10 +92,20 @@ def program(name, sub=""):
     text = "\n".join([x[1] for x in found] + [t for n in (name, f"{name}-{sub}") if (t := tldr(n, "windows"))]); return (found[-1][0] if found else f"https://tldr.sh/?page={name}", text) if text else None
 
 
+def pasted(line):
+    """A Windows line the way PowerShell takes it, because that's where it gets pasted: brackets need quotes there, sc means something else, and dir and copy only know their /options inside cmd."""
+    if re.search(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+", re.sub(r"\s-\w+|\"[^\"]*\"", " ", line)) or re.match(r"\s*(cmd|powershell|pwsh)\b|\s*[$({@\[]", line, re.I): return line
+    line = re.sub(r"^\s*sc(?=\s)", "sc.exe", line, flags=re.I)
+    if re.search(r"%\w+%", line) or re.match(r"\s*(dir|del|erase|copy|move|type|rd|rmdir|echo|assoc|ftype|vol|ver)\b.*\s/\w", line, re.I) or re.match(r"\s*(assoc|ftype|vol|ver|mklink)\b", line, re.I): return "cmd /c " + (f'"{line.strip()}"' if re.search(r"[&|<>]", line) else line.strip())
+    return " ".join(f'"{w}"' if re.search(r"[(){};,]", w) and '"' not in w and "'" not in w else w for w in line.split(" ")) if '"' not in line else line
+
+
 def check_windows(line):
     """check(), for a line that runs on Windows."""
     if not line.strip(): return "it's empty"
     if line.count('"') % 2: return "the quotes don't match"
+    if re.search(r"&&|\|\|", re.sub(r"\"[^\"]*\"", "", line)): return "PowerShell 5 doesn't know && and ||"
+    line = re.sub(r"^\s*cmd(?:\.exe)?\s+/c\s+", "", line, flags=re.I)
     bare = re.sub(r"\"[^\"]*\"|'[^']*'", " x ", line); cmds = set(re.findall(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+", re.sub(r"\s-\w+", " ", bare))); text = ""
     for c in cmds:
         got = cmdlet(c)
@@ -128,14 +140,23 @@ def about_fact(fact, search):
 COMMON = set("with from that this when only into than their they them there which while where have does each other same without can't cannot before after instead because even every never always still they're would".split())
 
 
+stem = lambda t: {w[:5] for w in re.findall(r"[a-z0-9]{3,}|\d+", t.lower())} - {"linux", "file", "files", "syste"}
 def page(name, search):
-    """The page about a topic in the Arch Wiki or Wikipedia, so that a topic to explore is a real one. None if neither has it."""
-    stem = lambda t: {w[:5] for w in re.findall(r"[a-z0-9]{3,}", t.lower())} - {"linux", "file", "files", "syste"}
+    """The page about a topic in the Arch Wiki or Wikipedia. It has to be about that topic, not about something with a similar name: "Hijacking" isn't "DLL hijacking"."""
+    mine, asked = stem(name), stem(name + " " + search)
     for base, api in WIKIS:
         for q in dict.fromkeys((search, name)):
             for t in titles(api, q):
-                if stem(t) and (stem(t) <= stem(name + " " + search) or stem(name) and stem(name) <= stem(t)): return address(base, t)
+                its = stem(t)
+                if its and mine and (mine <= its or its <= asked and 2 * len(its & mine) > len(mine)) and text(u := address(base, t)): return u
     return None
+
+
+def learn(words, most=3):
+    """Pages about Windows that Microsoft's own search finds."""
+    raw = get("https://learn.microsoft.com/api/search?" + urllib.parse.urlencode({"search": "Windows " + re.sub(r"(?i)\bwindows\b", "", words).strip(), "locale": "en-us", "$top": 25}), 30)
+    try: return [x["url"] for x in json.loads(raw or "{}")["results"] if re.search(r"en-us/(windows|windows-server|sysinternals|powershell|troubleshoot/windows[\w-]*|previous-versions/windows[\w-]*)/", x["url"])][:most]
+    except (ValueError, KeyError, TypeError): return []
 
 
 def plain(t):
@@ -149,10 +170,11 @@ def plain(t):
 
 def text(url):
     """What an Arch Wiki or Wikipedia page says."""
+    if "learn.microsoft" in url: return re.sub(r"\A---\n.*?\n---\n|\]\([^)]*\)|[\[\]\\]", "", get(url + "#text", 30) or "", flags=re.S)
     title = urllib.parse.unquote(url.split("/title/")[-1].split("/wiki/")[-1])
     for _ in range(3):
         t = get(("https://wiki.archlinux.org/index.php?" + urllib.parse.urlencode({"title": title, "action": "raw"})) if "archlinux" in url else f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'), safe='/:()')}?action=raw", 30) or ""; m = re.match(r"\s*#redirect\s*:?\s*\[\[([^\]#|]+)", t, re.I)
-        if not m: return plain(t)
+        if not m: return "" if re.search(r"\{\{[^{}]*(disambig|surname)[^{}]*\}\}", t, re.I) else plain(t)      # a page that only lists what a word can mean says nothing
         title = m[1].strip()
     return ""
 

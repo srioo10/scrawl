@@ -24,7 +24,7 @@ Five questions a day, from the day after, or right away with "Ask me about it". 
 
 - **It looks things up first:** the [tldr](https://github.com/tldr-pages/tldr) pages of your commands and your own older notes go to the AI together with your pages.
 - **Commands** are only kept if the program exists and every option is in its manual, in [tldr](https://github.com/tldr-pages/tldr) or, for Windows, in Microsoft's docs. Each one links to its manual. Nothing is run.
-- **Facts it adds** need a source. The AI has to quote the sentence that proves the fact, and scrawl checks that the sentence really is on that page, word for word. No quote, no fact. In a last trial with 16 new facts, it kept the 8 true ones and none of the 8 false ones.
+- **Facts it adds** need a source. The AI has to quote the sentence that proves the fact, and scrawl checks that the sentence really is on that page, word for word. No quote, no fact. In two last trials with facts it had never seen, it kept 14 of 16 true ones and none of 16 false ones.
 - **News** comes from [CISA's list](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) and Hacker News. The AI can only pick from what's there.
 - **A second AI checks** every line the first one wrote. What it can't confirm is left out, and the note says what that was.
 

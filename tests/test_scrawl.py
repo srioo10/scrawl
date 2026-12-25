@@ -98,7 +98,7 @@ def fake(prompt, shape, image=None, not_by=None):
 
 @pytest.fixture
 def world(home, manuals, monkeypatch):
-    monkeypatch.setattr(scrawl, "proven", lambda facts: {"Folders need x": "https://e.org"}); monkeypatch.setattr(scrawl, "ask", fake); monkeypatch.setattr(sources, "page", lambda n, s: "https://wiki.archlinux.org/title/ACL" if n == "ACLs" else None); monkeypatch.setattr(sources, "exploited", lambda *a: [{"date": DAY, "title": "CVE-1: hole", "about": "bad", "link": "https://nvd.nist.gov/vuln/detail/CVE-1", "kind": "being attacked right now"}]); monkeypatch.setattr(sources, "stories", lambda *a: [])
+    monkeypatch.setattr(scrawl, "proven", lambda facts: {"Folders need x": "https://e.org", "ACLs: finer rights.": "https://wiki.archlinux.org/title/ACL"}); monkeypatch.setattr(scrawl, "ask", fake); monkeypatch.setattr(sources, "page", lambda n, s: "https://wiki.archlinux.org/title/ACL" if n == "ACLs" else None); monkeypatch.setattr(sources, "exploited", lambda *a: [{"date": DAY, "title": "CVE-1: hole", "about": "bad", "link": "https://nvd.nist.gov/vuln/detail/CVE-1", "kind": "being attacked right now"}]); monkeypatch.setattr(sources, "stories", lambda *a: [])
     r = home / "repo/content/weekly"; r.mkdir(parents=True); (r / "one.md").write_text("---\ntitle: \"Week: one\"\n---\n" + "rights of files " * 20); (r / "draft.md").write_text("---\ndraft: true\n---\n" + "x " * 99); (r / "_index.md").write_text("x " * 99); (r / "short.md").write_text("just a line")
     run = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=home / "repo", check=True, capture_output=True); run("init", "-q"); run("add", "-A"); run("commit", "-qm", "x"); return home
 
@@ -342,3 +342,35 @@ def test_a_picture_this_computer_cant_open_is_refused_right_away(desk):
 
 def test_a_broken_pdf_says_so(desk):
     go, until, *_ = desk; go("new", b'{"name": "Q"}'); go("in/Q", b"%PDF-1.4 broken", **{"X-Name": "a.pdf"}); go("read/Q", b"{}"); assert "PDF" in until("Q", "failed")["why"]
+
+
+def test_windows_lines_work_when_theyre_pasted():
+    p = sources.pasted
+    assert p(r"icacls C:\\users /grant joe:(OI)(CI)F") == r'icacls C:\\users /grant "joe:(OI)(CI)F"' and p("sc query state= all") == "sc.exe query state= all" and p("dir C:\\ /a") == "cmd /c dir C:\\ /a" and p("echo %PATH%") == "cmd /c echo %PATH%"
+    for same in ("whoami /all", "dir", "Get-Service | Where-Object {$_.Status -eq 'Running'}", 'icacls C:\\x /grant "joe:(OI)F"', "cmd /c dir /a", "$PSVersionTable", "type notes.txt"): assert p(same) == same
+    assert "PowerShell 5" in sources.check("ipconfig && whoami", True)
+
+
+def test_a_link_is_about_the_thing_itself(monkeypatch):
+    monkeypatch.setattr(sources, "text", lambda u: "" if u.endswith("/Pipe") else "words"); found = {}
+    monkeypatch.setattr(sources, "titles", lambda api, q, most=4: found.get(q, []) if "wikipedia" in api else [])
+    found.update({"DLL Hijacking": ["Hijacking"], "Effective Access checker": ["Windows 8"], "Process Explorer": ["Process Explorer"], "Pipe": ["Pipe"], "Service rights": ["Windows service"], "Windows service": ["Windows service"], "SetUID": ["Setuid"]})
+    assert sources.page("DLL Hijacking", "DLL Hijacking") is None and sources.page("Effective Access checker", "Windows permissions") is None and sources.page("Pipe", "Pipe") is None      # that last one only lists what the word can mean
+    assert sources.page("Process Explorer", "Process Explorer").endswith("Process_Explorer") and sources.page("SetUID", "SetUID").endswith("Setuid")
+
+
+def test_microsofts_pages_are_a_source_for_windows(monkeypatch):
+    base = "https://learn.microsoft.com/en-us/"; asked = []
+    monkeypatch.setattr(sources, "get", lambda url, days: asked.append(url) or ('{"results": [{"url": "%sazure/x"}, {"url": "%swindows/win32/a"}, {"url": "%stroubleshoot/windows-server/b"}]}' % ((base,) * 3) if "api/search" in url else "---\ntitle: x\n---\nAn [ACE](y) is \\[checked\\]."))
+    assert sources.learn("Windows DACL") == [base + "windows/win32/a", base + "troubleshoot/windows-server/b"] and "Windows+DACL&" in asked[0] and sources.text(base + "windows/win32/a").strip() == "An ACE is checked." and asked[-1].endswith("#text")
+
+
+def test_a_wrong_hint_doesnt_cost_you_the_command(manuals, monkeypatch):
+    seen = []
+    def ask(prompt, shape, image=None, not_by=None):
+        got = fake(prompt, shape, image, not_by)
+        if "verdicts" in shape["properties"]:
+            lines = [l for l in prompt.split("CLAIMS\n")[1].split("\n") if l[:1].isdigit()]; seen.extend(lines); return {"verdicts": [{"claim": int(l.split(".")[0]), "ok": ". OUTPUT" not in l} for l in lines]}
+        return got
+    monkeypatch.setattr(scrawl, "ask", ask); monkeypatch.setattr(sources, "page", lambda n, s: None); monkeypatch.setattr(scrawl, "newsworthy", lambda g: []); g = scrawl.digest("folders need x " * 20)
+    assert any(". OUTPUT of" in l for l in seen) and g["commands"] and not any(c["look"] for c in g["commands"])
