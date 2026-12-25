@@ -8,6 +8,19 @@ slow = set()                                         # agents that got stuck in 
 last = None                                          # the agent that gave the last answer
 
 
+ALONE = """---
+description: Answers from the message alone
+mode: primary
+permissions:
+  - action: "*"
+    resource: "*"
+    effect: deny
+---
+
+You answer one question from the message alone. You have no tools, no files and no internet. Think briefly, then answer at once in the form that's asked for.
+"""      # opencode's own agents may run commands, and what they read here was written by strangers
+
+
 def agents():
     """The ones to try, in order. SCRAWL_AGENT is a list with ; between them:
        claude | claude MODEL | opencode (any free model) | opencode MODEL | any other command, with {prompt} and {image} where they go"""
@@ -32,7 +45,7 @@ def call(cmd, folder, limit, text=None):
 
 
 def run(agent, prompt, image=None, limit=150):
-    """What the agent said. It works in an empty folder, and claude and opencode get no tools that change anything."""
+    """What the agent said. It works in an empty folder, and claude and opencode get no tools at all."""
     name, _, model = agent.partition(" ")
     with tempfile.TemporaryDirectory() as d:
         pic = Path(d) / "page.png"
@@ -42,7 +55,7 @@ def run(agent, prompt, image=None, limit=150):
             cmd = ["claude", "-p", "--model", model or "sonnet", "--tools", "", "--safe-mode", "--no-session-persistence", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
             said = call(cmd, d, limit, json.dumps({"type": "user", "message": {"role": "user", "content": content}}))
             return next((r.get("result") or "" for r in map(json.loads, filter(None, said.splitlines())) if r.get("type") == "result"), "")
-        if name == "opencode" and "{prompt}" not in agent: cmd = ["opencode", "run", "-m", model, "--agent", "plan", prompt, *(["-f", str(pic)] if image else [])]
+        if name == "opencode" and "{prompt}" not in agent: (Path(d) / ".opencode/agents").mkdir(parents=True); (Path(d) / ".opencode/agents/alone.md").write_text(ALONE); cmd = ["opencode", "run", "-m", model, "--agent", "alone", prompt, *(["-f", str(pic)] if image else [])]
         elif "{prompt}" not in agent or image and "{image}" not in agent: return ""
         else: cmd = [w.replace("{prompt}", prompt).replace("{image}", str(pic) if image else "") for w in shlex.split(agent)]
         return call(cmd, d, limit)
