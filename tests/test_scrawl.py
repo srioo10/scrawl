@@ -390,3 +390,15 @@ def test_opus_writes_and_sonnet_does_the_rest(monkeypatch):
 def test_windows_facts_get_a_second_look_in_the_wikis(monkeypatch):
     asked = []; monkeypatch.setattr(scrawl, "proof", lambda fs: asked.append([(f["fact"], f.get("windows")) for f in fs]) or {f["fact"]: "u" for f in fs if f["fact"] == "a" or not f.get("windows") and f["fact"] == "b"})
     assert scrawl.proven([{"fact": x, "search": "", "windows": True} for x in "abc"]) == {"a": "u", "b": "u"} and asked == [[("a", True), ("b", True), ("c", True)], [("b", False), ("c", False)]]
+
+
+def test_a_long_note_that_stopped_goes_on_where_it_was(monkeypatch, tmp_path):
+    monkeypatch.setattr(scrawl, "kept", lambda n: tmp_path / n); made = []; half = scrawl.HALF("Linux", "my notes")
+    assert half("sheet a", lambda: made.append("a") or {"tags": ["x"]}) == {"tags": ["x"]}
+    again = scrawl.HALF("Linux", "my notes"); assert again("sheet a", lambda: made.append("again")) == {"tags": ["x"]} and made == ["a"]
+    other = scrawl.HALF("Linux", "my notes, and one page more"); assert other("sheet a", lambda: "new") == "new"      # other notes, so everything is made again
+
+
+def test_every_way_claude_says_that_the_limit_is_reached():
+    import re
+    for said in ("You've hit your session limit \u00b7 resets 4:20am", "You've hit your weekly limit", "You've hit your limit", "Claude usage limit reached"): assert re.search(agents.LIMIT, said, re.I), said

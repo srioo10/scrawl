@@ -315,9 +315,9 @@ def finish(name, units, gone=()):
     near = SIDE.submit(related, text, folder); done = []
     if len(text) <= LONG: g = digest(text, skip=folder); path = put(folder / f"{name}.md", note(g, near.result(), gone)); made = [(g, path)]
     else:
-        main, topics = outline(units); going(name, part=0, parts=len(topics))
+        half = HALF(name, text); main, topics = half("outline", lambda: outline(units)); going(name, part=0, parts=len(topics))
         def one(t):
-            g = digest(f"[This sheet is only about: {t['title']}, {t['about']}. These have sheets of their own, so leave out what belongs there: {', '.join(x['title'] for x in topics if x is not t)}]\n\n" + "\n\n".join(units[p - 1] for p in sorted(t["pages"]))[:20000], skip=folder); title = t["title"] + (" basics" if t["title"].lower() == name.lower() else "")
+            g = half("sheet " + t["title"], lambda: digest(f"[This sheet is only about: {t['title']}, {t['about']}. These have sheets of their own, so leave out what belongs there: {', '.join(x['title'] for x in topics if x is not t)}]\n\n" + "\n\n".join(units[p - 1] for p in sorted(t["pages"]))[:20000], skip=folder)); title = t["title"] + (" basics" if t["title"].lower() == name.lower() else "")
             path = put(folder / f"{title}.md", note(g, name=name, pages=sorted(t["pages"]) if len(units) > 1 and kept(name).is_dir() and len(texts_of(name)) > 1 else ())); done.append(1); going(name, part=len(done)); return g, path
         with ThreadPoolExecutor(3) as p: made = list(p.map(one, topics))
         news = sorted({x["link"]: x for g, _ in made for x in g["news"]}.values(), key=lambda x: x["date"], reverse=True)
@@ -336,7 +336,25 @@ def finish(name, units, gone=()):
         save(d)
     print(f"  {path}\n  {len(made)} note{'s' if len(made) > 1 else ''}, {sum(len(g['commands']) for g, _ in made)} commands, {sum(len(g['dropped']) for g, _ in made)} things left out. Questions tomorrow.", flush=True)
     for f in kept(name).glob("*.png"): f.unlink()      # the handwriting was only here to be read
-    going(name, step="done"); return path
+    half_file(name).unlink(missing_ok=True); going(name, step="done"); return path
+def half_file(name): return kept(name) / "half.json"
+
+
+def HALF(name, text):
+    """What's already done of a long note, so one that stopped halfway goes on from there and isn't paid for twice."""
+    f, mark, lock = half_file(name), hashlib.sha256(text.encode()).hexdigest(), threading.Lock()
+    try: had = json.loads(f.read_text())
+    except (OSError, ValueError): had = {}
+    if had.get("text") != mark or had.get("day", "") < str(datetime.date.today() - datetime.timedelta(days=3)): had = {"text": mark, "day": today()}
+    def get(key, make):
+        with lock:
+            if key in had: return had[key]
+        x = make()
+        with lock: had[key] = x; f.parent.mkdir(parents=True, exist_ok=True); f.with_suffix(".new").write_text(json.dumps(had, default=sorted)); f.with_suffix(".new").replace(f)
+        return x
+    return get
+
+
 LONG = 11000      # characters, about eight handwritten pages
 
 

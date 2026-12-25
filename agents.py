@@ -8,7 +8,7 @@ PATIENCE = (40, 18)                                  # seconds before the next a
 tired = {}                                           # groups of agents that are out of quota, and until when
 here = threading.local()                             # what belongs to one question only
 class Tired(OSError): pass
-LIMIT = r"[^\n]*(?:usage limit|hit your limit|quota|rate.?limit|resource.?exhausted|out of credits)[^\n]*"
+LIMIT = r"[^\n]*(?:usage limit|hit your [\w -]*limit|limit reached|quota|rate.?limit|resource.?exhausted|out of credits)[^\n]*"
 def out_of_quota(): return any(t > time.monotonic() for t in tired.values())
 def group(agent): return "free models" if agent.startswith("opencode opencode/") else agent
 GEMINI = "gemini-4-hydrogen-medium"                  # the one agy uses here, if your account has it
