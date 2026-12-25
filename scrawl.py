@@ -76,7 +76,7 @@ def text_of(f, tell=lambda n, x: None):
         try: got = picture(x[1])
         except Exception as e: print(f"  page {x[0]} couldn't be read: {str(e)[:120]}", flush=True); missing.append(x[0]); return ""
         print(f"  page {x[0]} of {len(pics)} read", flush=True); tell(x[0], got); return got
-    agents.sees(agents.agents()[0])      # the eye test once, before four pages want it at the same time
+    agents.sees(agents.order(False)[0])      # the eye test once, before four pages want it at the same time
     with ThreadPoolExecutor(6) as p: got = list(p.map(one, enumerate(pics, 1)))
     return "\n\n".join(got).strip(), pics, sorted(missing)
 
@@ -178,13 +178,13 @@ def compiles(lang, code):
 def digest(text, news=True, skip=None):
     """The condensed note as data, with everything out that couldn't be confirmed."""
     style = "HOW THEY WANT IT\n" + (Path(__file__).parent / "style.md").read_text() + "".join(f"- {x}\n" for x in load().get("style", [])); mine = "\n".join(f"{f} / {h}: {s}" for f, h, s in candidates(text, skip or Path("/nowhere"), 4))
-    g = ask(DIGEST + style + "\nREFERENCE, manual pages written by people. For commands trust these over your memory\n" + sources.pages(text) + ("\n\nWHAT THEY WROTE ELSEWHERE, good examples may come from here\n" + mine if mine else "") + "\n\nTHEIR NOTES\n" + text, DIGESTS); writer = getattr(agents.here, "last", None); print(f"  condensed by {writer}", flush=True); out_ = []
+    g = ask(DIGEST + style + "\nREFERENCE, manual pages written by people. For commands trust these over your memory\n" + sources.pages(text) + ("\n\nWHAT THEY WROTE ELSEWHERE, good examples may come from here\n" + mine if mine else "") + "\n\nTHEIR NOTES\n" + text, DIGESTS, hard=True); writer = getattr(agents.here, "last", None); print(f"  condensed by {writer}", flush=True); out_ = []
     keep = []; win = any(c.get("on") == "windows" for c in g["commands"]) or bool(re.search(r"(?i)\b(windows|powershell|ntfs)\b", g["main"]))
     for c in g["commands"]: c["command"] = sources.pasted(c["command"]) if c.get("on") == "windows" else c["command"]
     news = SIDE.submit(newsworthy, g) if news else None
     for c, bad in zip(g["commands"], list(POOL.map(lambda c: sources.check(c["command"], c.get("on") == "windows"), g["commands"]))):
         out_.append(f"`{c['command']}`: {bad}") if bad else keep.append(c)
-    g["commands"] = keep; proof = SIDE.submit(proven, [{**f, "windows": win} for f in [*g["added"], *({"fact": w["right"], "search": ""} for w in g["wrong"])]]); worth = SIDE.submit(proven, [{"fact": f"{x['name']}: {x['why']}", "search": x["search"] or x["name"], "windows": win} for x in g["next"]]); named = list(POOL.map(lambda x: sources.page(x["name"], x["search"]), g["next"]))
+    g["commands"] = keep; said = SIDE.submit(proven, [{**f, "windows": win} for f in [*g["added"], *({"fact": w["right"], "search": ""} for w in g["wrong"])]]); worth = SIDE.submit(proven, [{"fact": f"{x['name']}: {x['why']}", "search": x["search"] or x["name"], "windows": win} for x in g["next"]]); named = list(POOL.map(lambda x: sources.page(x["name"], x["search"]), g["next"]))
     for x, l in zip(g["next"], named): x["page"] = l
     g["tools"] = [{**t, "link": a[0]} for t, a in zip(g["tools"], list(POOL.map(lambda t: sources.about(t["name"], win), g["tools"]))) if a]; g["code"] = [c for c in g["code"] if compiles(c["lang"], c["code"])]
     claims = [("NOTES " + p, s["points"], p) for s in g["sections"] for p in s["points"]] + [("ADDED " + a["fact"], g["added"], a) for a in g["added"]] + [(f"COMMAND {'on Windows ' if c.get('on') == 'windows' else ''}`{c['command']}` {c['does']}", g["commands"], c) for c in g["commands"]] + [(f"OUTPUT of `{c['command']}`: look for {c['look']}", None, c) for c in g["commands"] if c.get("look")] + [(f"TOOL {t['name']}: {t['why']}", g["tools"], t) for t in g["tools"]] + [(f"NEXT {x['name']}: {x['why']}", g["next"], x) for x in g["next"]] + [(f"CODE that shows: {c['shows']}\n{c['code']}", g["code"], c) for c in g["code"]] + [(f"MISTAKE they wrote: {w['wrote']}. Right is: {w['right']}", g["wrong"], w) for w in g["wrong"]]
@@ -192,11 +192,11 @@ def digest(text, news=True, skip=None):
     for i, (say, where, x) in enumerate(claims):
         if not ok.get(i) and where is None: x["look"] = ""; continue      # the command can still be right
         if not ok.get(i): where.remove(x); out_.append(re.sub(r"^(NOTES|ADDED|COMMAND|TOOL|NEXT|CODE that shows:) ", lambda m: {"NOTES": "from your notes: ", "ADDED": "", "COMMAND": "", "TOOL": "the tool ", "NEXT": "to explore: ", "CODE that shows:": "code for: "}[m[1]], say.split("\n")[0])) if not say.startswith("MISTAKE") else None
-    proof, worth = proof.result(), worth.result()
+    said, worth = said.result(), worth.result()
     for x in g["next"]: l = worth.get(f"{x['name']}: {x['why']}"); x["link"] = l or x["page"]; x["why"] = x["why"] if l else ""      # without a page that says why, only its name and its page stay
     g["next"] = [x for x in g["next"] if x["link"]]
-    for x in g["wrong"]: x["link"] = proof.get(x["right"])
-    out_ += [f"{a['fact']} (no page found that says so)" for a in g["added"] if a["fact"] not in proof]; g["added"] = [{**a, "link": proof[a["fact"]]} for a in g["added"] if a["fact"] in proof]
+    for x in g["wrong"]: x["link"] = said.get(x["right"])
+    out_ += [f"{a['fact']} (no page found that says so)" for a in g["added"] if a["fact"] not in said]; g["added"] = [{**a, "link": said[a["fact"]]} for a in g["added"] if a["fact"] in said]
     links = list(POOL.map(lambda c: sources.manual(sources.first(c["command"], c.get("on") == "windows"), c.get("on") == "windows"), g["commands"]))
     for c, m in zip(g["commands"], links): c["link"] = m[0] if m else ""
     g["sections"] = [s for s in g["sections"] if s["points"]]; g["dropped"] = out_; g["news"] = news.result() if news else []; return g
@@ -206,6 +206,11 @@ PROVE = """For every fact, look for proof in its passages. Imagine a careful rea
 
 """
 def proven(facts):
+    """proof(), and what Microsoft's docs don't say about Windows is looked up in the wikis too."""
+    got = proof(facts); rest = [{**f, "windows": False} for f in facts if f.get("windows") and f["fact"] not in got]; return got | proof(rest) if rest else got
+
+
+def proof(facts):
     """{fact: address of the page that says so}. The agent only points at a sentence. That it's really there, word for word, is checked here."""
     def look(f):
         names = [w for w in dict.fromkeys(re.findall(r"[A-Za-z][\w.-]+", f["search"] + " " + " ".join(re.findall(r"`([^`]+)`", f["fact"])))) if sources.tldr(w.lower()) or sources.tldr(w.lower(), "windows") or re.fullmatch(r"[A-Z][a-z]+-[A-Z]\w+", w)][:3]

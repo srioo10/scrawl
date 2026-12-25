@@ -86,7 +86,7 @@ def test_news_is_about_the_product_and_recent(monkeypatch):
 # ---------- notes ----------
 
 GOT = {"main": "Files have owners.", "sections": [{"heading": "Rights", "points": ["r is 4", "invented"]}], "added": [{"fact": "Folders need x", "search": "folders"}, {"fact": "Nobody says this", "search": "x"}], "commands": [{"command": "chmod -R 755 a", "does": "opens it", "look": "Look for `x`"}, {"command": "chmod --banana a", "does": "?"}], "tools": [{"name": "chmod", "why": "rights"}, {"name": "frob", "why": "?"}], "code": [{"lang": "python", "code": "print(4+2", "shows": "x"}, {"lang": "bash", "code": "ls -l", "shows": "a list"}], "wrong": [{"wrote": "w is 3", "right": "2"}], "products": ["sudo"], "search": [], "tags": ["files", "SUID", "7"], "next": [{"name": "ACLs", "why": "finer rights.", "search": "acl"}, {"name": "nonsense", "why": "?", "search": "?"}]}
-def fake(prompt, shape, image=None, not_by=None):
+def fake(prompt, shape, image=None, not_by=None, hard=False):
     p = shape["properties"]
     if "main" in p: return json.loads(json.dumps(GOT))
     if "verdicts" in p: return {"verdicts": [{"claim": int(l.split(".")[0]), "ok": "invented" not in l} for l in prompt.split("CLAIMS\n")[1].splitlines() if l[:1].isdigit()]}
@@ -116,7 +116,7 @@ def scan(world, monkeypatch):
     r = world / "repo"; subprocess.run(["magick", *[x for c in ("white", "gray", "black") for x in ("-size", "200x200", f"xc:{c}")], str(r / "Scan.pdf")], check=True); (r / "content/weekly/one.md").unlink()
     subprocess.run(["git", "add", "-A"], cwd=r, check=True); subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "scan"], cwd=r, check=True)
     bad, asked, order = set(), [], [subprocess.run(["pdftoppm", "-r", "110", "-f", str(n), "-l", str(n), "-png", str(r / "Scan.pdf")], capture_output=True, check=True).stdout for n in (1, 2, 3)]
-    def ask(prompt, shape, image=None, not_by=None):
+    def ask(prompt, shape, image=None, not_by=None, hard=False):
         if image:
             n = order.index(image) + 1; asked.append(n)
             if n in bad: raise RuntimeError("no agent gave a usable answer")
@@ -240,7 +240,7 @@ def test_a_note_from_the_first_version_is_shown_too(desk, home):
 
 def test_a_long_notebook_becomes_one_short_note_per_topic(world, monkeypatch):
     units = [f"page {i} " + "rights of files " * 60 for i in range(1, 25)] + [""]; seen = []; plan = [{"title": "File/rights", "about": "who may do what.", "pages": [1, 2, 9, 99]}, {"title": "Big", "about": "the rest", "pages": list(range(3, 9)) + list(range(10, 23))}]
-    def ask(prompt, shape, image=None, not_by=None):
+    def ask(prompt, shape, image=None, not_by=None, hard=False):
         if "topics" in shape["properties"]: return {"main": "Everything is a file.", "topics": plan}
         if "sections" in shape["properties"]: seen.append(prompt)
         return fake(prompt, shape, image, not_by)
@@ -257,7 +257,7 @@ def test_a_note_stays_a_glance():
 
 
 def test_claude_goes_first_and_gemini_gets_no_tools(monkeypatch, tmp_path):
-    monkeypatch.delenv("SCRAWL_AGENT", raising=False); monkeypatch.setattr(agents.shutil, "which", lambda n: "/x"); monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, agents.GEMINI + "\n", "")); assert agents.agents()[:2] == ["claude", "agy " + agents.GEMINI]
+    monkeypatch.delenv("SCRAWL_AGENT", raising=False); monkeypatch.setattr(agents.shutil, "which", lambda n: "/x"); monkeypatch.setattr(agents.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, agents.GEMINI + "\n", "")); assert agents.agents()[:3] == ["claude opus", "claude sonnet", "agy " + agents.GEMINI]
     monkeypatch.undo(); lock = Path(agents.__file__).parent / "lock.py"; ask = lambda call, *a: subprocess.run([sys.executable, str(lock), *a], input=json.dumps(call), capture_output=True, text=True).stdout
     assert "deny" in ask({"toolCall": {"name": "run_command", "args": {"CommandLine": "id"}}}, str(tmp_path / "p.png"))
 
@@ -278,7 +278,7 @@ def test_while_it_is_read_you_see_your_pages(desk, home):
 
 def test_two_notes_at_once_and_typed_text_that_is_long(desk, monkeypatch):
     go, until, *_ = desk; text = "\n\n".join(f"rights of files part {i} " + "word " * 200 for i in range(20)); plan = []
-    def ask(prompt, shape, image=None, not_by=None):
+    def ask(prompt, shape, image=None, not_by=None, hard=False):
         if "topics" in shape["properties"]: plan.append(prompt.count("PAGE ")); return {"main": "m", "topics": [{"title": "One", "about": "x", "pages": [1]}, {"title": "Two", "about": "y", "pages": [2]}]}
         return fake(prompt, shape, image, not_by)
     monkeypatch.setattr(scrawl, "ask", ask)
@@ -367,10 +367,26 @@ def test_microsofts_pages_are_a_source_for_windows(monkeypatch):
 
 def test_a_wrong_hint_doesnt_cost_you_the_command(manuals, monkeypatch):
     seen = []
-    def ask(prompt, shape, image=None, not_by=None):
+    def ask(prompt, shape, image=None, not_by=None, hard=False):
         got = fake(prompt, shape, image, not_by)
         if "verdicts" in shape["properties"]:
             lines = [l for l in prompt.split("CLAIMS\n")[1].split("\n") if l[:1].isdigit()]; seen.extend(lines); return {"verdicts": [{"claim": int(l.split(".")[0]), "ok": ". OUTPUT" not in l} for l in lines]}
         return got
     monkeypatch.setattr(scrawl, "ask", ask); monkeypatch.setattr(sources, "page", lambda n, s: None); monkeypatch.setattr(scrawl, "newsworthy", lambda g: []); g = scrawl.digest("folders need x " * 20)
     assert any(". OUTPUT of" in l for l in seen) and g["commands"] and not any(c["look"] for c in g["commands"])
+
+
+def test_opus_writes_and_sonnet_does_the_rest(monkeypatch):
+    monkeypatch.setattr(agents, "agents", lambda: ["claude opus", "claude sonnet", "agy g"]); assert agents.order(True)[0] == "claude opus" and agents.order(False) == ["claude sonnet", "claude opus", "agy g"]
+    monkeypatch.setattr(agents, "agents", lambda: ["agy g", "claude sonnet"]); assert agents.order(False) == ["agy g", "claude sonnet"]      # your own order stays
+    shape = {"type": "object", "properties": {"ok": {"type": "boolean"}}}; seen = []; monkeypatch.setattr(agents, "agents", lambda: ["claude opus", "claude sonnet", "agy g"]); monkeypatch.setattr(agents, "tired", {}); monkeypatch.setattr(agents, "slow", set())
+    def run(agent, *a):
+        seen.append(agent)
+        if agent.startswith("claude"): raise agents.Tired("limit")
+        return '{"ok": true}'
+    monkeypatch.setattr(agents, "run", run); assert agents.ask("x", shape, hard=True) and seen == ["claude opus", "claude sonnet", "agy g"]      # when both are at their limit the free ones go on
+
+
+def test_windows_facts_get_a_second_look_in_the_wikis(monkeypatch):
+    asked = []; monkeypatch.setattr(scrawl, "proof", lambda fs: asked.append([(f["fact"], f.get("windows")) for f in fs]) or {f["fact"]: "u" for f in fs if f["fact"] == "a" or not f.get("windows") and f["fact"] == "b"})
+    assert scrawl.proven([{"fact": x, "search": "", "windows": True} for x in "abc"]) == {"a": "u", "b": "u"} and asked == [[("a", True), ("b", True), ("c", True)], [("b", False), ("c", False)]]

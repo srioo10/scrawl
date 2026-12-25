@@ -32,7 +32,7 @@ It can still be wrong, so look twice before an exam.
 
 ## Any AI agent works
 
-It uses Claude Code first, then Antigravity (Gemini), then [opencode](https://opencode.ai) with its free models, whichever you have. You don't need to pay for one. If one is at its limit, gets stuck or answers nonsense, the next one takes over. Before a model may read handwriting it has to pass a small eye test, because some say they can see and make it up.
+It uses Claude Code first (Opus writes the notes, Sonnet reads your pages and checks what Opus wrote), then Antigravity (Gemini), then [opencode](https://opencode.ai) with its free models, whichever you have. You don't need to pay for one. If one is at its limit, gets stuck or answers nonsense, the next one takes over. Before a model may read handwriting it has to pass a small eye test, because some say they can see and make it up.
 
 ```
 export SCRAWL_AGENT="opencode; claude"                    # your own order

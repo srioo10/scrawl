@@ -32,7 +32,7 @@ You answer one question from the message alone. You have no tools, no files and 
 def agents():
     """The ones to try, in order. SCRAWL_AGENT is a list with ; between them:
        claude | claude MODEL | agy (Gemini, through Antigravity) | agy MODEL | opencode (any free model) | opencode MODEL | any other command, with {prompt} and {image} where they go"""
-    want = [a.strip() for a in os.environ.get("SCRAWL_AGENT", "").split(";") if a.strip()] or [a for a in ("claude", "agy", "opencode") if shutil.which(a)]
+    want = [a.strip() for a in os.environ.get("SCRAWL_AGENT", "").split(";") if a.strip()] or [a for a in ("claude opus", "claude sonnet", "agy", "opencode") if shutil.which(a.split()[0])]
     out = []
     for a in want:
         if a == "agy":
@@ -137,18 +137,25 @@ def parse(text):
 def sample(s): return {k: sample(v) for k, v in s["properties"].items()} if s["type"] == "object" else [sample(s["items"])] if s["type"] == "array" else s.get("enum", ["..."])[0] if s["type"] == "string" else 1 if s["type"] == "integer" else True
 
 
-def ask(prompt, shape, image=None, not_by=None):
+def order(hard):
+    """Opus is for the hard part, writing the note. Reading pages, checking and questions go to Sonnet first, so Opus lasts longer and doesn't check itself."""
+    l = agents()
+    if not hard and {"claude opus", "claude sonnet"} <= set(l) and l.index("claude opus") < (i := l.index("claude sonnet")): l.insert(l.index("claude opus"), l.pop(i))
+    return l
+
+
+def ask(prompt, shape, image=None, not_by=None, hard=False):
     """An answer in this shape from the first agent that manages it. When one takes long, the next one starts next to it and the faster one wins.
     not_by: an agent that shouldn't check its own work, if there's another."""
     global last
-    now = time.monotonic(); all_ = sorted((a for a in agents() if tired.get(group(a), 0) < now), key=lambda a: (a in slow, a == not_by)); why = "all agents are out of quota for now" if not all_ else "no agent can see pictures" if image else ""
+    now = time.monotonic(); all_ = sorted((a for a in order(hard) if tired.get(group(a), 0) < now), key=lambda a: (a in slow, a == not_by)); why = "all agents are out of quota for now" if not all_ else "no agent can see pictures" if image else ""
     news = queue.Queue(); stop = threading.Event(); running = 0; shape_ = "\n\nReply with one JSON object and nothing else, in exactly this shape (lists can be empty or longer):\n" + json.dumps(sample(shape))
     def one(agent):
         here.stop = stop; extra = why = ""
         try:
             if image and not sees(agent): return news.put((agent, None, ""))
             for _ in range(2):
-                got = parse(run(agent, prompt + shape_ + extra, image, 60 if image else 150)); bad = wrong(got, shape) if got is not None else "that wasn't JSON"
+                got = parse(run(agent, prompt + shape_ + extra, image, 60 if image else 240 if hard else 150)); bad = wrong(got, shape) if got is not None else "that wasn't JSON"
                 if not bad: return news.put((agent, got, None))
                 why = f"{agent}: {bad}"; extra = f"\n\nYour last answer didn't fit: {bad}. Send the whole object again."
         except Tired as e: tired[group(agent)] = time.monotonic() + 1800; why = f"{agent}: {e}"
@@ -160,7 +167,7 @@ def ask(prompt, shape, image=None, not_by=None):
         while all_ or running:
             while all_ and tired.get(group(all_[0]), 0) > time.monotonic(): all_.pop(0)
             if all_ and running < 3: threading.Thread(target=one, args=(all_.pop(0),), daemon=True).start(); running += 1
-            try: agent, got, bad = news.get(timeout=(PATIENCE[bool(image)] if all_ and running < 3 else None)) if running else (None, None, "")
+            try: agent, got, bad = news.get(timeout=(PATIENCE[bool(image)] * (2 if hard else 1) if all_ and running < 3 else None)) if running else (None, None, "")
             except queue.Empty: continue
             running -= 1 if agent else 0
             if got is not None: last = here.last = agent; return got
