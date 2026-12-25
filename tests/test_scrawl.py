@@ -105,7 +105,7 @@ def world(home, manuals, monkeypatch):
 
 def test_from_github_to_a_note(world):
     assert scrawl.pull() == 1 and scrawl.pull() == 0; f = world / "vault/scrawl/Week one/Week one.md"; t = f.read_text()
-    for x in ("Files have owners.", "- r is 4", "- Folders need x ([source](https://e.org))", "Nobody says this (no page", "#files #suid\n\nFiles have owners.", "## Try one by one\n### opens it\n```bash\nchmod -R 755 a\n```\nLook for `x`. [Manual](https://gnu.org/chmod)", "- [ACLs](https://wiki.archlinux.org/title/ACL): finer rights\n", "**Tools:** [chmod](https://gnu.org/chmod)", "> ```bash\n> ls -l\n> ```", "CVE-1", "~~w is 3~~ → 2", "left out because", "chmod has no --banana"): assert x in t, x
+    for x in ("Files have owners.", "- r is 4", "- Folders need x ([source](https://e.org))", "Nobody says this (no page", "#files #suid\n\nFiles have owners.", "## Try one by one\n### opens it\n```bash\nchmod -R 755 a\n```\nCheck: `x`. [Manual](https://gnu.org/chmod)", "- [ACLs](https://wiki.archlinux.org/title/ACL): finer rights\n", "**Tools:** [chmod](https://gnu.org/chmod)", "> ```bash\n> ls -l\n> ```", "CVE-1", "~~w is 3~~ → 2", "left out because", "chmod has no --banana"): assert x in t, x
     assert "- invented" not in t.split("[!info]")[0] and "print(4+2" not in t and "frob" not in t and "made up" not in t and "nonsense" not in t
     d = scrawl.load(); assert [x["page"] for x in d["questions"]] == ["Rights"] and d["questions"][0]["due"] == str(datetime.date.today() + datetime.timedelta(days=1)) and scrawl.todays(d, scrawl.today()) == []
 
@@ -295,7 +295,7 @@ def test_switched_off_in_the_middle_it_goes_on_afterwards(desk, home, monkeypatc
 def test_windows_commands_are_looked_up_in_microsofts_docs(monkeypatch):
     docs = {"PowerShell-Docs/git": '{"tree": [{"path": "M/Get-Service.md"}]}', "windowsserverdocs/git": '{"tree": [{"path": "icacls.md"}]}', "Get-Service.md": "### -Name", "icacls.md": "/grant /remove"}
     monkeypatch.setattr(sources, "get", lambda url, days: next((t for k, t in docs.items() if k in url), None)); monkeypatch.setattr(sources, "PAGES", {("windows", "net"): "`net share`"})
-    for ok in ("Get-Service -Name spooler | Where-Object {$_.Status -eq 'Running'}", r'icacls C:\Data /grant "joe:(OI)(CI)F"', "net share", r"C:\Windows\System32\icacls.exe C:\Data", "$PSVersionTable"): 
+    for ok in ("Get-Service -Name spooler | Where-Object {$_.Status -eq 'Running'}", r'icacls C:\Data /grant "joe:(OI)(CI)F"', "net share", r"C:\Windows\System32\icacls.exe C:\Data", "icacls Data /remove acl-backup.txt", "$PSVersionTable"): 
         if "Where-Object" in ok: docs["PowerShell-Docs/git"] = '{"tree": [{"path": "M/Get-Service.md"}, {"path": "M/Where-Object.md"}]}'; docs["Where-Object.md"] = "x"
         assert sources.check(ok, True) is None, ok
     for no in ("Get-Banana", "Get-Service -Banana", r"icacls C:\Data /banana", "frob", 'icacls "x', ""): assert sources.check(no, True), no

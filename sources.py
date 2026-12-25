@@ -94,7 +94,7 @@ def program(name, sub=""):
 
 def pasted(line):
     """A Windows line the way PowerShell takes it, because that's where it gets pasted: brackets need quotes there, sc means something else, and dir and copy only know their /options inside cmd."""
-    if re.search(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+", re.sub(r"\s-\w+|\"[^\"]*\"", " ", line)) or re.match(r"\s*(cmd|powershell|pwsh)\b|\s*[$({@\[]", line, re.I): return line
+    if re.search(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+\b(?!\.\w)", re.sub(r"\s-\w+|\"[^\"]*\"", " ", line)) or re.match(r"\s*(cmd|powershell|pwsh)\b|\s*[$({@\[]", line, re.I): return line
     line = re.sub(r"^\s*sc(?=\s)", "sc.exe", line, flags=re.I)
     if re.search(r"%\w+%", line) or re.match(r"\s*(dir|del|erase|copy|move|type|rd|rmdir|echo|assoc|ftype|vol|ver)\b.*\s/\w", line, re.I) or re.match(r"\s*(assoc|ftype|vol|ver|mklink)\b", line, re.I): return "cmd /c " + (f'"{line.strip()}"' if re.search(r"[&|<>]", line) else line.strip())
     return " ".join(f'"{w}"' if re.search(r"[(){};,]", w) and '"' not in w and "'" not in w else w for w in line.split(" ")) if '"' not in line else line
@@ -106,7 +106,7 @@ def check_windows(line):
     if line.count('"') % 2: return "the quotes don't match"
     if re.search(r"&&|\|\|", re.sub(r"\"[^\"]*\"", "", line)): return "PowerShell 5 doesn't know && and ||"
     line = re.sub(r"^\s*cmd(?:\.exe)?\s+/c\s+", "", line, flags=re.I)
-    bare = re.sub(r"\"[^\"]*\"|'[^']*'", " x ", line); cmds = set(re.findall(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+", re.sub(r"\s-\w+", " ", bare))); text = ""
+    bare = re.sub(r"\"[^\"]*\"|'[^']*'", " x ", line); cmds = set(re.findall(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+\b(?!\.\w)", re.sub(r"\s-\w+", " ", bare))); text = ""
     for c in cmds:
         got = cmdlet(c)
         if not got: return f"Microsoft's docs don't know {c}"
@@ -181,7 +181,7 @@ def text(url):
 
 def first(line, windows=False):
     """The program a line is about."""
-    if windows: m = re.search(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+", re.sub(r"\s-\w+", " ", line)); return m[0] if m else re.split(r"[\\/]", (line.split() or [""])[0])[-1].lower().removesuffix(".exe")
+    if windows: m = re.search(r"(?<![\w-])[A-Za-z]+-[A-Za-z]\w+\b(?!\.\w)", re.sub(r"\s-\w+", " ", line)); return m[0] if m else re.split(r"[\\/]", (line.split() or [""])[0])[-1].lower().removesuffix(".exe")
     try: words = next((p for p in _split(line) if p), [])
     except ValueError: return ""
     while len(words) > 1 and (words[0] in ("sudo", "time", "nohup", "env") or re.fullmatch(r"\w+=.*", words[0])): words = words[1:]
